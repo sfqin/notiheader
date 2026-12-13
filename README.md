@@ -18,14 +18,10 @@
 
 ## 🎬 功能演示
 
-<p align="center">
-  <a href="https://www.bilibili.com/video/BV1yLCUzBEne" title="点击前往 Bilibili 观看 NotiHeader 中文演示视频">
-    <img src="assets/demo-poster.jpg" alt="NotiHeader Demo" width="860" />
-  </a>
-</p>
+https://github.com/user-attachments/assets/aec6db07-5125-4f5f-b722-56511ac5a197
 
 <p align="center">
-  <a href="https://www.bilibili.com/video/BV1yLCUzBEne">▶ Bilibili 观看中文演示视频</a> ·
+  <a href="https://www.bilibili.com/video/BV1yLCUzBEne">▶ Bilibili 高清版</a> ·
   <a href="https://www.youtube.com/watch?v=AMAYuj2j1Iw">▶ YouTube (English)</a> ·
   <a href="https://github.com/sfqin/notiheader/releases/latest">⬇ 下载最新版 NotiHeader.app</a>
 </p>
