@@ -379,11 +379,11 @@ final class AppState: ObservableObject {
             }
         }
 
-        // Background update check every 12 hours when auto-check is enabled.
+        // Background update check every 1 hour when auto-check is enabled.
         updateCheckTimer?.invalidate()
         updateCheckTimer = nil
         if config.autoCheckUpdates && !UpdateChecker.resolvedRepo(configRepo: config.updateRepo).isEmpty {
-            updateCheckTimer = Timer.scheduledTimer(withTimeInterval: 12 * 3600, repeats: true) { [weak self] _ in
+            updateCheckTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.checkForUpdates(interactive: false) }
             }
         }
