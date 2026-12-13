@@ -126,11 +126,13 @@ enum AXSidebarNavigator {
         guard !target.isEmpty else { return .notFound }
 
         let appEl = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appEl, 0.5)
         prime(pid: pid)
         guard let window = focusedOrMainWindow(of: appEl) else {
             Log.info("FocusJumper: \(label) '\(title)' -> notFound (no window)")
             return .notFound
         }
+        AXUIElementSetMessagingTimeout(window, 0.5)
         let winFrame = frame(of: window)
 
         var alreadyOpen = false

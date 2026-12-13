@@ -988,4 +988,109 @@ struct NotiCoreTests {
         #expect(GroupBy.model.title(lang: .en) == "Model")
         #expect(GroupBy.project.title(lang: .en) == "Project")
     }
+
+    @Test("FileGlob ignores symlink directory cycles under **")
+    func fileGlobSymlinkCycleSafety() throws {
+        let tmp = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let sub = tmp.appendingPathComponent("a", isDirectory: true)
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: sub.appendingPathComponent("ok.jsonl"))
+        // Create a symlink cycle: a/loop -> tmp
+        try FileManager.default.createSymbolicLink(atPath: sub.appendingPathComponent("loop").path, withDestinationPath: tmp.path)
+
+        let hits = FileGlob.expand(tmp.path + "/**/*.jsonl")
+        #expect(hits.count == 1)
+        #expect(hits.first?.hasSuffix("/a/ok.jsonl") == true)
+    }
+
+    @Test("Security: readToken rejects 0644/symlinks and EventProcessor blocks arbitrary transcript paths")
+    func securityTokenAndTranscriptValidation() throws {
+        let tmp = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let tokURL = tmp.appendingPathComponent("token")
+        let tokVal = String(repeating: "a", count: 64)
+        FileManager.default.createFile(atPath: tokURL.path, contents: Data(tokVal.utf8), attributes: [.posixPermissions: 0o644])
+        #expect(LocalIPC.readToken(at: tokURL) == nil) // 0644 rejected
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tokURL.path)
+        #expect(LocalIPC.readToken(at: tokURL) == tokVal) // 0600 accepted
+
+        let linkURL = tmp.appendingPathComponent("token-link")
+        try FileManager.default.createSymbolicLink(atPath: linkURL.path, withDestinationPath: tokURL.path)
+        #expect(LocalIPC.readToken(at: linkURL) == nil) // symlink rejected
+
+        // Transcript allowlist rejects /etc/hosts and symlinks
+        #expect(EventProcessor.isAllowedTranscriptPath("/etc/hosts") == false)
+        let allowedFile = tmp.appendingPathComponent("transcript.jsonl")
+        try Data("{}\n".utf8).write(to: allowedFile)
+        #expect(EventProcessor.isAllowedTranscriptPath(allowedFile.path) == true)
+        let symFile = tmp.appendingPathComponent("transcript-link.jsonl")
+        try FileManager.default.createSymbolicLink(atPath: symFile.path, withDestinationPath: allowedFile.path)
+        #expect(EventProcessor.isAllowedTranscriptPath(symFile.path) == false)
+    }
+
+    @Test("HookInstaller preserves 0600 permissions and refuses malformed hooks schema")
+    func hookInstallerPreservesPermissionsAndRejectsBadSchema() throws {
+        let tmp = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let claudeDir = tmp.appendingPathComponent(".claude", isDirectory: true)
+        try FileManager.default.createDirectory(at: claudeDir, withIntermediateDirectories: true)
+        let cfgURL = claudeDir.appendingPathComponent("settings.json")
+        FileManager.default.createFile(atPath: cfgURL.path, contents: Data("{\"apiKey\":\"secret\"}\n".utf8), attributes: [.posixPermissions: 0o600])
+
+        let reg = AgentRegistry(userDir: tmp.appendingPathComponent("agents", isDirectory: true))
+        let res = try #require(HookInstaller.install(agentID: "claude-code", onlyIfDetected: true, registry: reg, homeDir: tmp, helperPath: "/Users/test/Library/Application Support/NotiHeader/bin/nh"))
+        #expect(res.changed == true)
+        let perms = (try FileManager.default.attributesOfItem(atPath: cfgURL.path)[.posixPermissions] as? NSNumber)?.intValue
+        #expect(perms == 0o600)
+
+        // Malformed hooks field (array instead of dict) must fail cleanly without overwriting
+        try Data("{\"hooks\":[\"legacy\"]}\n".utf8).write(to: cfgURL)
+        let badRes = try #require(HookInstaller.install(agentID: "claude-code", onlyIfDetected: true, registry: reg, homeDir: tmp, helperPath: "/Users/test/Library/Application Support/NotiHeader/bin/nh"))
+        #expect(badRes.changed == false)
+        #expect(badRes.message.contains("安装失败"))
+        let preserved = try String(contentsOf: cfgURL, encoding: .utf8)
+        #expect(preserved.contains("legacy"))
+    }
+
+    @Test("LogWatcher preserves completed before working in same poll window and handles truncation")
+    func logWatcherMultiEventAndTruncation() throws {
+        let tmp = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let logFile = tmp.appendingPathComponent("rollout-2026-12-13T01-00-00-11111111-2222-3333-4444-555555555555.jsonl")
+        try Data("{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n".utf8).write(to: logFile)
+
+        var spec = try #require(AgentRegistry.shared.spec("codex"))
+        spec.id = "codex-multi-test"
+        spec.watch?.glob = [logFile.path]
+        let pluginDir = tmp.appendingPathComponent("agents", isDirectory: true)
+        try FileManager.default.createDirectory(at: pluginDir, withIntermediateDirectories: true)
+        try JSONEncoder().encode(spec).write(to: pluginDir.appendingPathComponent("codex-multi-test.json"))
+
+        let reg = AgentRegistry(userDir: pluginDir)
+        let watcher = LogWatcher()
+        watcher.seed(registry: reg)
+
+        // Append task_complete followed immediately by task_started in the same poll window
+        let fh = try FileHandle(forWritingTo: logFile)
+        try fh.seekToEnd()
+        fh.write(Data("{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\",\"last_agent_message\":\"第一轮完成\"}}\n".utf8))
+        fh.write(Data("{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n".utf8))
+        try fh.close()
+
+        let events = watcher.poll(registry: reg)
+        #expect(events.count == 2)
+        #expect(events[0].kind == .completed)
+        #expect(events[0].message == "第一轮完成")
+        #expect(events[1].kind == .working)
+
+        // Truncate and write a shorter completed event — must not be skipped!
+        try Data("{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\",\"last_agent_message\":\"截断后完成\"}}\n".utf8).write(to: logFile)
+        let truncEvents = watcher.poll(registry: reg)
+        #expect(truncEvents.count == 1)
+        #expect(truncEvents.first?.kind == .completed)
+        #expect(truncEvents.first?.message == "截断后完成")
+    }
 }

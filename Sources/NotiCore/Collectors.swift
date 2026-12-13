@@ -172,15 +172,23 @@ enum IncrementalJSONL {
         do { try fh.seek(toOffset: UInt64(offset)) } catch { return 0 }
 
         var written = 0
+        var allOK = true
         var carry = Data()
         var batch: [UsageRecord] = []
         let chunkSize = 4 << 20
+        let maxCarryBytes = 16 << 20
         while true {
             let chunk = fh.readData(ofLength: chunkSize)
             if chunk.isEmpty { break }
             carry.append(chunk)
-            // Process complete lines only.
-            guard let lastNL = carry.lastIndex(of: 0x0A) else { continue }
+            // Process complete lines only; guard against unbounded carry on corrupted/binary files.
+            guard let lastNL = carry.lastIndex(of: 0x0A) else {
+                if carry.count > maxCarryBytes {
+                    offset += Int64(carry.count)
+                    carry.removeAll(keepingCapacity: false)
+                }
+                continue
+            }
             let complete = carry[carry.startIndex...lastNL]
             var lineStart = offset
             for rawLine in complete.split(separator: 0x0A, omittingEmptySubsequences: false) {
@@ -194,12 +202,23 @@ enum IncrementalJSONL {
             // `split` on the trailing newline yields an extra empty element; correct the offset.
             offset += Int64(complete.count)
             carry = Data(carry[carry.index(after: lastNL)...])
-            if batch.count > 2000 { written += store.upsert(batch); batch.removeAll() }
+            if batch.count > 2000 {
+                let res = store.upsertVerified(batch)
+                written += res.written
+                batch.removeAll()
+                if !res.ok { allOK = false; break }
+            }
         }
-        written += store.upsert(batch)
-        let ctxString: String? = ctx.isEmpty ? nil :
-            (try? JSONEncoder().encode(JSONValue.object(ctx))).flatMap { String(data: $0, encoding: .utf8) }
-        store.setFileState(path, .init(offset: offset, size: size, mtime: mtime, ctx: ctxString))
+        if allOK && !batch.isEmpty {
+            let res = store.upsertVerified(batch)
+            written += res.written
+            if !res.ok { allOK = false }
+        }
+        if allOK {
+            let ctxString: String? = ctx.isEmpty ? nil :
+                (try? JSONEncoder().encode(JSONValue.object(ctx))).flatMap { String(data: $0, encoding: .utf8) }
+            store.setFileState(path, .init(offset: offset, size: size, mtime: mtime, ctx: ctxString))
+        }
         return written
     }
 
@@ -222,16 +241,22 @@ enum IncrementalJSONL {
 
         let fh = pipe.fileHandleForReading
         var ctx: [String: JSONValue] = [:]
-        var written = 0
         var offset: Int64 = 0
         var carry = Data()
         var batch: [UsageRecord] = []
         let chunkSize = 4 << 20
+        let maxCarryBytes = 16 << 20
         while true {
             let chunk = fh.readData(ofLength: chunkSize)
             if chunk.isEmpty { break }
             carry.append(chunk)
-            guard let lastNL = carry.lastIndex(of: 0x0A) else { continue }
+            guard let lastNL = carry.lastIndex(of: 0x0A) else {
+                if carry.count > maxCarryBytes {
+                    offset += Int64(carry.count)
+                    carry.removeAll(keepingCapacity: false)
+                }
+                continue
+            }
             let complete = carry[carry.startIndex...lastNL]
             var lineStart = offset
             for rawLine in complete.split(separator: 0x0A, omittingEmptySubsequences: false) {
@@ -244,17 +269,17 @@ enum IncrementalJSONL {
             }
             offset += Int64(complete.count)
             carry = Data(carry[carry.index(after: lastNL)...])
-            if batch.count > 2000 { written += store.upsert(batch); batch.removeAll() }
         }
         if !carry.isEmpty, let s = String(data: carry, encoding: .utf8) {
             batch.append(contentsOf: process(Substring(s), offset, &ctx))
         }
         proc.waitUntilExit()
-        written += store.upsert(batch)
-        if proc.terminationStatus == 0 {
+        guard proc.terminationStatus == 0 else { return 0 }
+        let res = store.upsertVerified(batch)
+        if res.ok {
             store.setFileState(path, .init(offset: size, size: size, mtime: mtime, ctx: nil))
         }
-        return written
+        return res.written
     }
 }
 
@@ -271,6 +296,7 @@ public struct JSONLCollector: UsageCollector {
         for pattern in source.glob ?? [] {
             for file in FileGlob.expand(pattern) {
                 let stem = ((file as NSString).lastPathComponent as NSString).deletingPathExtension
+                let fileFallbackDate = ((try? FileManager.default.attributesOfItem(atPath: file)[.modificationDate]) as? Date) ?? Date()
                 n += IncrementalJSONL.read(path: file, store: store, rescan: source.rescan == true) { line, offset, _ in
                     guard let json = JSONValue.parse(line: line) else { return [] }
                     if let m = source.match {
@@ -283,7 +309,7 @@ public struct JSONLCollector: UsageCollector {
                     if input + output + cr + cw == 0 { return [] }
                     let extra = ["file": file, "offset": String(offset), "fileStem": stem]
                     let id = f.id.flatMap { json.render(template: $0, extra: extra) } ?? "\(file)#\(offset)"
-                    let ts = DateParse.parse(f.timestamp.flatMap { json.value(at: $0) }) ?? Date()
+                    let ts = DateParse.parse(f.timestamp.flatMap { json.value(at: $0) }) ?? fileFallbackDate
                     let project = ProjectResolvers.resolve(source.projectResolver, file: file, line: json)
                         ?? f.project.flatMap { json.string(at: $0) } ?? ""
                     return [UsageRecord(id: "\(spec.id):\(id)", agent: spec.id, model: model, project: project, timestamp: ts,
@@ -308,61 +334,75 @@ public struct CodexCollector: UsageCollector {
     public var agentID: String { spec.id }
 
     public func collect(into store: TokenStore) -> Int {
-        var n = 0
+        var allFiles: [String] = []
         for pattern in source.glob ?? [] {
-            for file in FileGlob.expand(pattern) {
-                let name = (file as NSString).lastPathComponent
-                // rollout-2026-11-30T15-54-01-<uuid>.jsonl(.zst) -> uuid (stable across archiving & zstd compression)
-                var stem = name
-                if stem.hasSuffix(".zst") { stem = String(stem.dropLast(4)) }
-                if stem.hasSuffix(".jsonl") { stem = String(stem.dropLast(6)) }
-                let sessionID = stem.count >= 36 ? String(stem.suffix(36)) : stem
-                n += IncrementalJSONL.read(path: file, store: store) { line, offset, ctx in
-                    // Cheap pre-filter before JSON parsing.
-                    guard line.contains("\"token_count\"") || line.contains("\"turn_context\"") || line.contains("\"session_meta\"") else { return [] }
-                    guard let json = JSONValue.parse(line: line) else { return [] }
-                    let type = json.string(at: "type")
-                    let payload = json["payload"]
-                    if type == "session_meta" {
-                        if let cwd = payload?.string(at: "cwd") { ctx["cwd"] = .string(cwd) }
-                        return []
-                    }
-                    if type == "turn_context" {
-                        if let m = payload?.string(at: "model") { ctx["model"] = .string(m) }
-                        if let cwd = payload?.string(at: "cwd") { ctx["cwd"] = .string(cwd) }
-                        return []
-                    }
-                    guard type == "event_msg", payload?.string(at: "type") == "token_count",
-                          let total = payload?.value(at: "info.total_token_usage") else { return [] }
-                    let cur = (input: total.int(at: "input_tokens"), cached: total.int(at: "cached_input_tokens"),
-                               output: total.int(at: "output_tokens"), reasoning: total.int(at: "reasoning_output_tokens"),
-                               cacheWrite: total.int(at: "cache_write_input_tokens"))
-                    let prev = (input: ctx["p_in"]?.intValue ?? 0, cached: ctx["p_cached"]?.intValue ?? 0,
-                                output: ctx["p_out"]?.intValue ?? 0, reasoning: ctx["p_reason"]?.intValue ?? 0,
-                                cacheWrite: ctx["p_cw"]?.intValue ?? 0)
-                    ctx["p_in"] = .number(Double(cur.input)); ctx["p_cached"] = .number(Double(cur.cached))
-                    ctx["p_out"] = .number(Double(cur.output)); ctx["p_reason"] = .number(Double(cur.reasoning))
-                    ctx["p_cw"] = .number(Double(cur.cacheWrite))
-                    var dIn = cur.input - prev.input, dCached = cur.cached - prev.cached
-                    var dOut = cur.output - prev.output, dReason = cur.reasoning - prev.reasoning
-                    var dCW = cur.cacheWrite - prev.cacheWrite
-                    if dIn < 0 || dOut < 0 {
-                        // Counter reset (e.g. new context) — fall back to last_token_usage.
-                        let last = payload?.value(at: "info.last_token_usage")
-                        dIn = last?.int(at: "input_tokens") ?? 0; dCached = last?.int(at: "cached_input_tokens") ?? 0
-                        dOut = last?.int(at: "output_tokens") ?? 0; dReason = last?.int(at: "reasoning_output_tokens") ?? 0
-                        dCW = last?.int(at: "cache_write_input_tokens") ?? 0
-                    }
-                    if dIn + dOut + dCW == 0 { return [] }
-                    let ordinal = json.string(at: "ordinal") ?? String(offset)
-                    let ts = DateParse.parse(json["timestamp"]) ?? Date()
-                    return [UsageRecord(id: "codex:\(sessionID):\(ordinal)", agent: spec.id,
-                                        model: ctx["model"]?.stringValue ?? "unknown",
-                                        project: ctx["cwd"]?.stringValue ?? "",
-                                        timestamp: ts,
-                                        input: dIn - max(0, dCached), output: dOut,
-                                        cacheRead: max(0, dCached), cacheWrite: max(0, dCW), reasoning: max(0, dReason))]
+            allFiles.append(contentsOf: FileGlob.expand(pattern))
+        }
+        // Prefer uncompressed .jsonl over archived .jsonl.zst for the same session so incremental
+        // delta rows and full-reparse .zst rows never collide on the same primary key.
+        func sessionID(for file: String) -> String {
+            var stem = (file as NSString).lastPathComponent
+            if stem.hasSuffix(".zst") { stem = String(stem.dropLast(4)) }
+            if stem.hasSuffix(".jsonl") { stem = String(stem.dropLast(6)) }
+            return stem.count >= 36 ? String(stem.suffix(36)) : stem
+        }
+        var uncompressedSessions = Set<String>()
+        for file in allFiles where !file.hasSuffix(".zst") {
+            uncompressedSessions.insert(sessionID(for: file))
+        }
+
+        var n = 0
+        for file in allFiles {
+            let sid = sessionID(for: file)
+            if file.hasSuffix(".zst") && uncompressedSessions.contains(sid) {
+                continue
+            }
+            let fileFallbackDate = ((try? FileManager.default.attributesOfItem(atPath: file)[.modificationDate]) as? Date) ?? Date()
+            n += IncrementalJSONL.read(path: file, store: store) { line, offset, ctx in
+                // Cheap pre-filter before JSON parsing.
+                guard line.contains("\"token_count\"") || line.contains("\"turn_context\"") || line.contains("\"session_meta\"") else { return [] }
+                guard let json = JSONValue.parse(line: line) else { return [] }
+                let type = json.string(at: "type")
+                let payload = json["payload"]
+                if type == "session_meta" {
+                    if let cwd = payload?.string(at: "cwd") { ctx["cwd"] = .string(cwd) }
+                    return []
                 }
+                if type == "turn_context" {
+                    if let m = payload?.string(at: "model") { ctx["model"] = .string(m) }
+                    if let cwd = payload?.string(at: "cwd") { ctx["cwd"] = .string(cwd) }
+                    return []
+                }
+                guard type == "event_msg", payload?.string(at: "type") == "token_count",
+                      let total = payload?.value(at: "info.total_token_usage") else { return [] }
+                let cur = (input: total.int(at: "input_tokens"), cached: total.int(at: "cached_input_tokens"),
+                           output: total.int(at: "output_tokens"), reasoning: total.int(at: "reasoning_output_tokens"),
+                           cacheWrite: total.int(at: "cache_write_input_tokens"))
+                let prev = (input: ctx["p_in"]?.intValue ?? 0, cached: ctx["p_cached"]?.intValue ?? 0,
+                            output: ctx["p_out"]?.intValue ?? 0, reasoning: ctx["p_reason"]?.intValue ?? 0,
+                            cacheWrite: ctx["p_cw"]?.intValue ?? 0)
+                ctx["p_in"] = .number(Double(cur.input)); ctx["p_cached"] = .number(Double(cur.cached))
+                ctx["p_out"] = .number(Double(cur.output)); ctx["p_reason"] = .number(Double(cur.reasoning))
+                ctx["p_cw"] = .number(Double(cur.cacheWrite))
+                var dIn = cur.input - prev.input, dCached = cur.cached - prev.cached
+                var dOut = cur.output - prev.output, dReason = cur.reasoning - prev.reasoning
+                var dCW = cur.cacheWrite - prev.cacheWrite
+                if dIn < 0 || dOut < 0 || dCached < 0 || dReason < 0 || dCW < 0 {
+                    // Counter reset (e.g. new context) — fall back to last_token_usage.
+                    let last = payload?.value(at: "info.last_token_usage")
+                    dIn = last?.int(at: "input_tokens") ?? 0; dCached = last?.int(at: "cached_input_tokens") ?? 0
+                    dOut = last?.int(at: "output_tokens") ?? 0; dReason = last?.int(at: "reasoning_output_tokens") ?? 0
+                    dCW = last?.int(at: "cache_write_input_tokens") ?? 0
+                }
+                if dIn + dOut + dCW == 0 { return [] }
+                let ordinal = json.string(at: "ordinal") ?? String(offset)
+                let ts = DateParse.parse(json["timestamp"]) ?? fileFallbackDate
+                return [UsageRecord(id: "codex:\(sid):\(ordinal)", agent: spec.id,
+                                    model: ctx["model"]?.stringValue ?? "unknown",
+                                    project: ctx["cwd"]?.stringValue ?? "",
+                                    timestamp: ts,
+                                    input: dIn - max(0, dCached), output: dOut,
+                                    cacheRead: max(0, dCached), cacheWrite: max(0, dCW), reasoning: max(0, dReason))]
             }
         }
         return n

@@ -330,16 +330,44 @@ public enum EventProcessor {
         readLastTranscriptEntry(path: path, spec: spec, maxTailBytes: maxTailBytes)?.text
     }
 
+    /// Validates that a hook-supplied `transcript_path` is a regular non-symlink file located inside
+    /// an allowed AI agent log directory (never arbitrary files such as `~/.ssh/id_rsa`).
+    public static func isAllowedTranscriptPath(_ path: String) -> Bool {
+        guard !path.isEmpty else { return false }
+        var st = stat()
+        guard lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return false }
+        let resolved = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
+        let home = Paths.home.standardizedFileURL.resolvingSymlinksInPath().path
+        let tmpDir = FileManager.default.temporaryDirectory.standardizedFileURL.resolvingSymlinksInPath().path
+        let allowedRoots: [String] = [
+            home + "/.claude/",
+            home + "/.config/claude/",
+            home + "/.codex/",
+            home + "/.gemini/",
+            home + "/.workbuddy/",
+            home + "/.codebuddy/",
+            home + "/.local/share/opencode/",
+            home + "/Library/Application Support/orca/",
+            home + "/Library/Application Support/DoubaoWork/",
+            home + "/Library/Application Support/Qianwen/",
+            home + "/Library/Caches/com.meta.endo/",
+            tmpDir.hasSuffix("/") ? tmpDir : tmpDir + "/",
+        ]
+        return allowedRoots.contains { resolved.hasPrefix($0) }
+    }
+
     private static func readLastTranscriptEntry(path: String, spec: TranscriptSpec, maxTailBytes: Int = 256 * 1024) -> (text: String, model: String?)? {
-        guard let fh = FileHandle(forReadingAtPath: path) else { return nil }
-        defer { try? fh.close() }
+        guard isAllowedTranscriptPath(path) else { return nil }
+        let fd = open(path, O_RDONLY | O_NOFOLLOW)
+        guard fd >= 0 else { return nil }
+        let fh = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         guard let size = try? fh.seekToEnd() else { return nil }
         let start = size > UInt64(maxTailBytes) ? size - UInt64(maxTailBytes) : 0
         do { try fh.seek(toOffset: start) } catch { return nil }
         let data = fh.readDataToEndOfFile()
         guard let text = String(data: data, encoding: .utf8) else { return nil }
         var lines = text.split(separator: "\n", omittingEmptySubsequences: true)
-        if start > 0 && !lines.isEmpty { lines.removeFirst() } // drop potentially truncated leading line
+        if start > 0 && lines.count > 1 { lines.removeFirst() } // drop potentially truncated leading line
         for line in lines.reversed() {
             guard let json = JSONValue.parse(line: line) else { continue }
             var matched = true

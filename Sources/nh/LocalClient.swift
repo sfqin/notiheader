@@ -17,6 +17,13 @@ enum LocalClient {
         return URLSession(configuration: config)
     }
 
+    private final class LockedBool: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = false
+        func set(_ v: Bool) { lock.lock(); value = v; lock.unlock() }
+        func get() -> Bool { lock.lock(); defer { lock.unlock() }; return value }
+    }
+
     @discardableResult
     static func post<T: Encodable>(path: String, body: T, timeout: TimeInterval = 2.5, retries: Int = 1) -> Bool {
         guard let data = try? JSONCoding.encoder.encode(body) else { return false }
@@ -32,18 +39,18 @@ enum LocalClient {
             req.httpBody = data
 
             let sem = DispatchSemaphore(value: 0)
-            var ok = false
+            let okBox = LockedBool()
             let session = loopbackSession(timeout: timeout)
             let task = session.dataTask(with: req) { _, resp, err in
                 if err == nil, let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
-                    ok = true
+                    okBox.set(true)
                 }
                 sem.signal()
             }
             task.resume()
             _ = sem.wait(timeout: .now() + timeout + 0.1)
             session.invalidateAndCancel()
-            if ok { return true }
+            if okBox.get() { return true }
             if attempt + 1 < attempts {
                 Thread.sleep(forTimeInterval: 0.12)
             }
@@ -58,17 +65,17 @@ enum LocalClient {
         req.timeoutInterval = timeout
 
         let sem = DispatchSemaphore(value: 0)
-        var ok = false
+        let okBox = LockedBool()
         let session = loopbackSession(timeout: timeout)
         let task = session.dataTask(with: req) { _, resp, err in
             if err == nil, let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
-                ok = true
+                okBox.set(true)
             }
             sem.signal()
         }
         task.resume()
         _ = sem.wait(timeout: .now() + timeout + 0.1)
         session.invalidateAndCancel()
-        return ok
+        return okBox.get()
     }
 }

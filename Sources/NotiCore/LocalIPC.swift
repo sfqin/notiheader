@@ -25,8 +25,13 @@ public enum LocalIPC {
         return token
     }
 
-    /// Reads the token (client side). Returns nil if missing or malformed.
+    /// Reads the token (client side). Rejects symlinks, foreign owners, or group/world-readable files.
     public static func readToken(at url: URL = Paths.tokenFile) -> String? {
+        var st = stat()
+        guard lstat(url.path, &st) == 0 else { return nil }
+        guard (st.st_mode & S_IFMT) == S_IFREG else { return nil }
+        guard st.st_uid == getuid() else { return nil }
+        guard (st.st_mode & 0o077) == 0 else { return nil }
         guard let s = try? String(contentsOf: url, encoding: .utf8) else { return nil }
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
         return t.count >= 32 ? t : nil

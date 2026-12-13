@@ -15,6 +15,7 @@ public final class LogWatcher: @unchecked Sendable {
     private var offsets: [String: UInt64] = [:]
     private var museStates: [String: MuseSnapshotState] = [:]
     private var seeded = false
+    private var isPolling = false
     private let lock = NSLock()
 
     public init() {}
@@ -40,14 +41,23 @@ public final class LogWatcher: @unchecked Sendable {
     }
 
     /// Polls all watched specs and returns any newly triggered events.
+    /// Non-reentrant: overlapping timer ticks return immediately instead of piling up on the global queue.
     public func poll(registry: AgentRegistry = .shared) -> [HookEnvelope] {
         lock.lock()
+        if isPolling {
+            lock.unlock()
+            return []
+        }
         if !seeded {
             lock.unlock()
             seed(registry: registry)
             return []
         }
-        defer { lock.unlock() }
+        isPolling = true
+        defer {
+            isPolling = false
+            lock.unlock()
+        }
 
         var events: [HookEnvelope] = []
         for spec in registry.all {
@@ -62,17 +72,16 @@ public final class LogWatcher: @unchecked Sendable {
                     }
 
                     guard let sz = fileSize(file) else { continue }
-                    let prev = offsets[file] ?? 0
+                    var prev = offsets[file] ?? 0
                     if sz < prev {
-                        // File truncated/recreated
-                        offsets[file] = sz
-                        continue
+                        // File truncated/recreated — reset to 0 and read the new content instead of dropping it.
+                        prev = 0
                     }
                     if sz == prev { continue }
-                    let (newOffset, outcome) = readNewMatches(path: file, from: prev, watch: watch)
+                    let (newOffset, outcomes) = readNewMatches(path: file, from: prev, fileSize: sz, watch: watch)
                     offsets[file] = newOffset
-                    if let (kind, text) = outcome {
-                        let sid = extractSessionID(from: file, pattern: watch.sessionIDPattern)
+                    let sid = extractSessionID(from: file, pattern: watch.sessionIDPattern)
+                    for (kind, text) in outcomes {
                         events.append(HookEnvelope(
                             agent: spec.id,
                             event: "watch",
@@ -226,19 +235,48 @@ public final class LogWatcher: @unchecked Sendable {
         return n.uint64Value
     }
 
-    private func readNewMatches(path: String, from startOffset: UInt64, watch: WatchSpec) -> (UInt64, (EventKind, String)?) {
-        guard let fh = FileHandle(forReadingAtPath: path) else { return (startOffset, nil) }
+    private static let maxPollReadBytes: UInt64 = 4 << 20 // 4 MB per tick cap
+
+    private func readNewMatches(path: String, from startOffset: UInt64, fileSize: UInt64, watch: WatchSpec) -> (UInt64, [(EventKind, String)]) {
+        guard let fh = FileHandle(forReadingAtPath: path) else { return (startOffset, []) }
         defer { try? fh.close() }
-        do { try fh.seek(toOffset: startOffset) } catch { return (startOffset, nil) }
-        let data = fh.readDataToEndOfFile()
+        var effectiveStart = startOffset
+        var skippedLeadingPartial = false
+        if fileSize > effectiveStart, fileSize - effectiveStart > Self.maxPollReadBytes {
+            effectiveStart = fileSize - Self.maxPollReadBytes
+            skippedLeadingPartial = true
+        }
+        do { try fh.seek(toOffset: effectiveStart) } catch { return (startOffset, []) }
+        let data = fh.readData(ofLength: Int(Self.maxPollReadBytes))
         guard let lastNL = data.lastIndex(of: 0x0A) else {
-            return (startOffset, nil)
+            return (effectiveStart, [])
         }
         let complete = data[data.startIndex...lastNL]
-        let newOffset = startOffset + UInt64(complete.count)
-        var lastOutcome: (EventKind, String)? = nil
+        let newOffset = effectiveStart + UInt64(complete.count)
+        var rawLines = complete.split(separator: 0x0A, omittingEmptySubsequences: true)
+        if skippedLeadingPartial && rawLines.count > 1 {
+            rawLines.removeFirst()
+        }
 
-        for rawLine in complete.split(separator: 0x0A, omittingEmptySubsequences: true) {
+        // Preserve terminal outcomes (.completed / .cancelled) even if a new .working turn starts
+        // in the same poll window, while coalescing consecutive .working states.
+        var outcomes: [(EventKind, String)] = []
+        func appendOutcome(_ kind: EventKind, _ text: String) {
+            if kind == .working {
+                if let last = outcomes.last, last.0 == .working {
+                    outcomes[outcomes.count - 1] = (kind, text)
+                    return
+                }
+            } else if kind == .completed || kind == .cancelled {
+                // If an earlier un-emitted working state preceded this terminal event in the same poll window, drop the redundant working spinner.
+                if let last = outcomes.last, last.0 == .working {
+                    outcomes.removeLast()
+                }
+            }
+            outcomes.append((kind, text))
+        }
+
+        for rawLine in rawLines {
             guard let s = String(data: rawLine, encoding: .utf8),
                   let json = JSONValue.parse(line: Substring(s)) else { continue }
 
@@ -255,11 +293,11 @@ public final class LogWatcher: @unchecked Sendable {
                 if !shouldSkip {
                     let text = json.string(at: watch.textPath)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                     if !text.isEmpty {
-                        lastOutcome = (.completed, text)
+                        appendOutcome(.completed, text)
                         continue
                     } else if watch.startMatch != nil {
                         // Turn completed without an explicit text payload (e.g. tool-only Codex turn).
-                        lastOutcome = (.completed, "任务已完成")
+                        appendOutcome(.completed, "任务已完成")
                         continue
                     }
                 }
@@ -267,7 +305,7 @@ public final class LogWatcher: @unchecked Sendable {
 
             // 2. Check cancelled/aborted matchers (e.g. Codex turn_aborted, Qianwen turn_completed cancelled).
             if matchesCancel(json, watch: watch) {
-                lastOutcome = (.cancelled, "")
+                appendOutcome(.cancelled, "")
                 continue
             }
 
@@ -276,10 +314,10 @@ public final class LogWatcher: @unchecked Sendable {
                 let text = watch.startTextPath
                     .flatMap { json.string(at: $0) }
                     .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                lastOutcome = (.working, (text?.isEmpty == false ? text! : "正在处理中..."))
+                appendOutcome(.working, (text?.isEmpty == false ? text! : "正在处理中..."))
             }
         }
-        return (newOffset, lastOutcome)
+        return (newOffset, outcomes)
     }
 
     private func matchesCancel(_ json: JSONValue, watch: WatchSpec) -> Bool {

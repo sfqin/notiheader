@@ -148,9 +148,9 @@ public enum HookInstaller {
             case "antigravity-hooks":
                 changed = upsertAntigravity(&root, agentID: spec.id, events: events, helperPath: helperPath, timeout: timeout)
             case "codex-hooks":
-                changed = upsertGroupedHooks(&root, agentID: spec.id, events: events, helperPath: helperPath, timeout: timeout, includeMatcher: false)
+                changed = try upsertGroupedHooks(&root, agentID: spec.id, events: events, helperPath: helperPath, timeout: timeout, includeMatcher: false)
             case "claude-settings", "workbuddy-settings", "codebuddy-settings":
-                changed = upsertGroupedHooks(&root, agentID: spec.id, events: events, helperPath: helperPath, timeout: timeout, includeMatcher: true)
+                changed = try upsertGroupedHooks(&root, agentID: spec.id, events: events, helperPath: helperPath, timeout: timeout, includeMatcher: true)
             default:
                 return HookInstallResult(agentID: spec.id, agentName: spec.name, detected: detected, changed: false, configPath: cfgURL.path, message: "未知安装器: \(kind)")
             }
@@ -245,11 +245,27 @@ public enum HookInstaller {
         return true
     }
 
-    private static func upsertGroupedHooks(_ root: inout [String: Any], agentID: String, events: [String], helperPath: String, timeout: Int, includeMatcher: Bool) -> Bool {
-        var hooksDict = (root["hooks"] as? [String: Any]) ?? [:]
+    private static func upsertGroupedHooks(_ root: inout [String: Any], agentID: String, events: [String], helperPath: String, timeout: Int, includeMatcher: Bool) throws -> Bool {
+        var hooksDict: [String: Any]
+        if let existing = root["hooks"] {
+            guard let dict = existing as? [String: Any] else {
+                throw NSError(domain: "NotiHeader.HookInstaller", code: 2, userInfo: [NSLocalizedDescriptionKey: "配置文件中 hooks 字段格式异常，已中止写入以保护原有配置"])
+            }
+            hooksDict = dict
+        } else {
+            hooksDict = [:]
+        }
         let before = canonicalJSON(hooksDict)
         for ev in events {
-            var groups = (hooksDict[ev] as? [[String: Any]]) ?? []
+            var groups: [[String: Any]]
+            if let existingEv = hooksDict[ev] {
+                guard let arr = existingEv as? [[String: Any]] else {
+                    throw NSError(domain: "NotiHeader.HookInstaller", code: 3, userInfo: [NSLocalizedDescriptionKey: "配置文件中 hooks.\(ev) 格式异常，已中止写入以保护原有配置"])
+                }
+                groups = arr
+            } else {
+                groups = []
+            }
             // Strip any existing NotiHeader entries for this agent so updates are idempotent.
             groups = stripOurHandlers(from: groups, agentID: agentID)
             let handler: [String: Any] = [
@@ -533,11 +549,19 @@ public enum HookInstaller {
     }
 
     private static func writeJSONObject(_ obj: [String: Any], to url: URL) throws {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let fm = FileManager.default
+        // Follow symlinks (e.g. chezmoi/stow-managed dotfiles) instead of replacing the symlink with a regular file.
+        let targetURL = fm.fileExists(atPath: url.path) ? url.resolvingSymlinksInPath() : url
+        let existingPerms = (try? fm.attributesOfItem(atPath: targetURL.path)[.posixPermissions]) as? NSNumber
+
+        try fm.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let data = try JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         var out = data
         out.append(0x0A)
-        try out.write(to: url, options: .atomic)
+        try out.write(to: targetURL, options: .atomic)
+        if let perms = existingPerms {
+            try? fm.setAttributes([.posixPermissions: perms], ofItemAtPath: targetURL.path)
+        }
     }
 
     private static func backupIfNeeded(_ url: URL) throws {

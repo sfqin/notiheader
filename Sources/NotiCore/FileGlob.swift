@@ -3,11 +3,20 @@ import SQLite3
 
 /// Minimal glob supporting `~`, `*`, `?`, `[...]` per path component and `**` for any depth.
 public enum FileGlob {
+    private static let maxDepth = 24
+    private static let maxResults = 10_000
+
+    private struct DirID: Hashable {
+        let dev: dev_t
+        let ino: ino_t
+    }
+
     public static func expand(_ pattern: String) -> [String] {
         let expanded = Paths.expand(pattern)
         let comps = expanded.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
         var results: [String] = []
-        walk(base: "/", comps: ArraySlice(comps), into: &results)
+        var visited = Set<DirID>()
+        walk(base: "/", comps: ArraySlice(comps), depth: 0, visited: &visited, into: &results)
         return results
     }
 
@@ -15,7 +24,22 @@ public enum FileGlob {
         s.contains("*") || s.contains("?") || s.contains("[")
     }
 
-    private static func walk(base: String, comps: ArraySlice<String>, into results: inout [String]) {
+    private static func nonSymlinkDirID(_ path: String) -> DirID? {
+        var st = stat()
+        guard lstat(path, &st) == 0 else { return nil }
+        let mode = st.st_mode & S_IFMT
+        guard mode == S_IFDIR else { return nil } // rejects symlinks (S_IFLNK) and non-dirs
+        return DirID(dev: st.st_dev, ino: st.st_ino)
+    }
+
+    private static func walk(
+        base: String,
+        comps: ArraySlice<String>,
+        depth: Int,
+        visited: inout Set<DirID>,
+        into results: inout [String]
+    ) {
+        guard results.count < maxResults, depth <= maxDepth else { return }
         let fm = FileManager.default
         guard let first = comps.first else {
             var isDir: ObjCBool = false
@@ -25,23 +49,25 @@ public enum FileGlob {
         let rest = comps.dropFirst()
         let join: (String) -> String = { base.hasSuffix("/") ? base + $0 : base + "/" + $0 }
         if first == "**" {
-            walk(base: base, comps: rest, into: &results)  // zero dirs
+            walk(base: base, comps: rest, depth: depth, visited: &visited, into: &results)  // zero dirs
             guard let items = try? fm.contentsOfDirectory(atPath: base) else { return }
             for item in items where !item.hasPrefix(".") {
+                if results.count >= maxResults { return }
                 let p = join(item)
-                var isDir: ObjCBool = false
-                if fm.fileExists(atPath: p, isDirectory: &isDir), isDir.boolValue {
-                    walk(base: p, comps: comps, into: &results)
-                }
+                guard let dirID = nonSymlinkDirID(p), visited.insert(dirID).inserted else { continue }
+                walk(base: p, comps: comps, depth: depth + 1, visited: &visited, into: &results)
             }
         } else if isPattern(first) {
             guard let items = try? fm.contentsOfDirectory(atPath: base) else { return }
             for item in items where fnmatch(first, item, 0) == 0 {
-                walk(base: join(item), comps: rest, into: &results)
+                if results.count >= maxResults { return }
+                walk(base: join(item), comps: rest, depth: depth + 1, visited: &visited, into: &results)
             }
         } else {
             let p = join(first)
-            if fm.fileExists(atPath: p) { walk(base: p, comps: rest, into: &results) }
+            if fm.fileExists(atPath: p) {
+                walk(base: p, comps: rest, depth: depth + 1, visited: &visited, into: &results)
+            }
         }
     }
 }

@@ -106,8 +106,11 @@ public final class TokenStore: @unchecked Sendable {
         CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
         PRAGMA user_version = 1;
         """)
-        normalizeExistingModels()
-        normalizeExistingProjects()
+        if get("db_migration_v") != "2" {
+            normalizeExistingModels()
+            normalizeExistingProjects()
+            set("db_migration_v", "2")
+        }
     }
 
     deinit { sqlite3_close(db) }
@@ -175,10 +178,17 @@ public final class TokenStore: @unchecked Sendable {
     /// Upserts records (same id replaces the previous value — collectors may re-read files).
     @discardableResult
     public func upsert(_ records: [UsageRecord]) -> Int {
-        guard !records.isEmpty else { return 0 }
+        upsertVerified(records).written
+    }
+
+    /// Upserts records atomically and reports whether the entire batch committed cleanly.
+    /// Collectors MUST NOT advance file offsets when `ok == false`.
+    public func upsertVerified(_ records: [UsageRecord]) -> (written: Int, ok: Bool) {
+        guard !records.isEmpty else { return (0, true) }
         var n = 0
+        var ok = false
         queue.sync {
-            exec("BEGIN")
+            guard exec("BEGIN") else { return }
             let sql = """
             INSERT INTO usage (id, agent, model, project, ts, input, output, cache_read, cache_write, reasoning, total)
             VALUES (?,?,?,?,?,?,?,?,?,?,?)
@@ -186,19 +196,36 @@ public final class TokenStore: @unchecked Sendable {
               ts=excluded.ts, input=excluded.input, output=excluded.output, cache_read=excluded.cache_read,
               cache_write=excluded.cache_write, reasoning=excluded.reasoning, total=excluded.total
             """
-            guard let stmt = prepare(sql) else { exec("ROLLBACK"); return }
+            guard let stmt = prepare(sql) else { _ = exec("ROLLBACK"); return }
+            var stepFailed = false
             for r in records {
                 sqlite3_reset(stmt)
                 bind(stmt, 1, r.id); bind(stmt, 2, r.agent); bind(stmt, 3, r.model); bind(stmt, 4, r.project)
                 bind(stmt, 5, Int64(r.timestamp.timeIntervalSince1970))
                 bind(stmt, 6, r.input); bind(stmt, 7, r.output); bind(stmt, 8, r.cacheRead)
                 bind(stmt, 9, r.cacheWrite); bind(stmt, 10, r.reasoning); bind(stmt, 11, r.total)
-                if sqlite3_step(stmt) == SQLITE_DONE { n += 1 }
+                if sqlite3_step(stmt) == SQLITE_DONE {
+                    n += 1
+                } else {
+                    Log.info("Upsert step failed: \(String(cString: sqlite3_errmsg(db)))")
+                    stepFailed = true
+                    break
+                }
             }
             sqlite3_finalize(stmt)
-            exec("COMMIT")
+            if stepFailed {
+                _ = exec("ROLLBACK")
+                n = 0
+                ok = false
+            } else if exec("COMMIT") {
+                ok = true
+            } else {
+                _ = exec("ROLLBACK")
+                n = 0
+                ok = false
+            }
         }
-        return n
+        return (n, ok)
     }
 
     // MARK: - File state (incremental collectors)

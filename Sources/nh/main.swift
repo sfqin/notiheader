@@ -124,21 +124,6 @@ func runWrapper(_ args: [String]) {
     }
     let interruptFlag = InterruptFlag()
 
-    signal(SIGINT, SIG_IGN)
-    signal(SIGTERM, SIG_IGN)
-    let sigIntSrc = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
-    sigIntSrc.setEventHandler {
-        interruptFlag.mark()
-        if process.isRunning { kill(process.processIdentifier, SIGINT) }
-    }
-    sigIntSrc.resume()
-    let sigTermSrc = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
-    sigTermSrc.setEventHandler {
-        interruptFlag.mark()
-        if process.isRunning { kill(process.processIdentifier, SIGTERM) }
-    }
-    sigTermSrc.resume()
-
     let baseName = (executable as NSString).lastPathComponent
     let runSessionID = "run:\(getpid())"
     let startEnv = HookEnvelope(
@@ -154,11 +139,9 @@ func runWrapper(_ args: [String]) {
 
     let started = Date()
     do {
+        // Launch child BEFORE ignoring SIGINT/SIGTERM in the parent so the child does NOT inherit SIG_IGN.
         try process.run()
-        process.waitUntilExit()
     } catch {
-        sigIntSrc.cancel()
-        sigTermSrc.cancel()
         let cancelEnv = HookEnvelope(
             agent: detected,
             event: "run_cancelled",
@@ -172,6 +155,23 @@ func runWrapper(_ args: [String]) {
         fputs("无法启动命令 \(executable): \(error.localizedDescription)\n", stderr)
         exit(127)
     }
+
+    signal(SIGINT, SIG_IGN)
+    signal(SIGTERM, SIG_IGN)
+    let sigIntSrc = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
+    sigIntSrc.setEventHandler {
+        interruptFlag.mark()
+        if process.isRunning { kill(process.processIdentifier, SIGINT) }
+    }
+    sigIntSrc.resume()
+    let sigTermSrc = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
+    sigTermSrc.setEventHandler {
+        interruptFlag.mark()
+        if process.isRunning { kill(process.processIdentifier, SIGTERM) }
+    }
+    sigTermSrc.resume()
+
+    process.waitUntilExit()
     sigIntSrc.cancel()
     sigTermSrc.cancel()
 
@@ -406,14 +406,20 @@ func runReport(_ args: [String]) {
 
 func readStdinWithTimeout(seconds: Double) -> Data {
     if isatty(STDIN_FILENO) != 0 { return Data() }
+    final class LockedData: @unchecked Sendable {
+        private let lock = NSLock()
+        private var storage = Data()
+        func set(_ d: Data) { lock.lock(); storage = d; lock.unlock() }
+        func get() -> Data { lock.lock(); defer { lock.unlock() }; return storage }
+    }
+    let box = LockedData()
     let sem = DispatchSemaphore(value: 0)
-    var result = Data()
     DispatchQueue.global(qos: .userInitiated).async {
-        result = FileHandle.standardInput.readDataToEndOfFile()
+        box.set(FileHandle.standardInput.readDataToEndOfFile())
         sem.signal()
     }
     _ = sem.wait(timeout: .now() + seconds)
-    return result
+    return box.get()
 }
 
 func formatDuration(_ seconds: TimeInterval) -> String {
