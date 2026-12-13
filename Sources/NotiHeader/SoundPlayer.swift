@@ -19,13 +19,23 @@ enum SoundPlayer {
         customChimes.contains { $0.id == name }
     }
 
-    static func displayName(for name: String) -> String {
+    static func displayName(for name: String, lang: AppLanguage = .zh) -> String {
         switch name {
-        case "BellLong":    return "清脆双音（可调时长）"
-        case "ChimeLong":   return "柔和三和弦（可调时长）"
-        case "CrystalPing": return "水晶清鸣（可调时长）"
-        case "WarmChord":   return "温暖和弦（可调时长）"
+        case "BellLong":    return L("清脆双音（可调时长）", "Crisp Bell (Adjustable)", lang: lang)
+        case "ChimeLong":   return L("柔和三和弦（可调时长）", "Soft Triad (Adjustable)", lang: lang)
+        case "CrystalPing": return L("水晶清鸣（可调时长）", "Crystal Ping (Adjustable)", lang: lang)
+        case "WarmChord":   return L("温暖和弦（可调时长）", "Warm Chord (Adjustable)", lang: lang)
         default:            return name
+        }
+    }
+
+    static func shortLabel(for id: String, lang: AppLanguage = .zh) -> String {
+        switch id {
+        case "BellLong":    return L("清脆双音", "Crisp Bell", lang: lang)
+        case "ChimeLong":   return L("柔和三和弦", "Soft Triad", lang: lang)
+        case "CrystalPing": return L("水晶清鸣", "Crystal", lang: lang)
+        case "WarmChord":   return L("温暖和弦", "Warm Chord", lang: lang)
+        default:            return id
         }
     }
 

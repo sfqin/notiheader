@@ -89,7 +89,7 @@ func runHook(_ args: [String]) {
         payload: payload,
         context: context
     )
-    _ = LocalClient.post(path: "/v1/event", body: envelope, timeout: 1.0)
+    _ = LocalClient.post(path: "/v1/event", body: envelope)
 
     if let out = spec?.hook?.stdout, !out.isEmpty {
         print(out)

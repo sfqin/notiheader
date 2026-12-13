@@ -11,12 +11,12 @@ enum MainNavTab: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    var title: String {
+    func title(lang: AppLanguage) -> String {
         switch self {
-        case .dashboard:     return "仪表盘"
-        case .notifications: return "提醒与音效"
-        case .hooks:         return "Hook 与扩展"
-        case .reporting:     return "采集与上报"
+        case .dashboard:     return L("仪表盘", "Dashboard", lang: lang)
+        case .notifications: return L("提醒与音效", "Alerts & Sound", lang: lang)
+        case .hooks:         return L("Hook 与扩展", "Hooks & Plugins", lang: lang)
+        case .reporting:     return L("采集与设置", "Sync & General", lang: lang)
         }
     }
 
@@ -97,6 +97,7 @@ struct MainWindowView: View {
         .background(BentoTheme.canvasBg)
         .tint(BentoTheme.accentBlue)
         .preferredColorScheme(.dark)
+        .environment(\.locale, Locale(identifier: lang == .en ? "en_US" : "zh_CN"))
         .frame(minWidth: 940, minHeight: 620)
         .onAppear {
             settingsVM.refreshAXStatus()
@@ -106,6 +107,10 @@ struct MainWindowView: View {
             settingsVM.refreshAXStatus()
         }
     }
+
+    private var lang: AppLanguage { appState.config.language }
+
+    private var sidebarWidth: CGFloat { nav.sidebarCollapsed ? 62 : 214 }
 
     // MARK: - Sidebar
 
@@ -125,7 +130,7 @@ struct MainWindowView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(nav.sidebarCollapsed ? "展开侧边栏" : "收起侧边栏")
+                .help(nav.sidebarCollapsed ? L("展开侧边栏", "Expand Sidebar", lang: lang) : L("收起侧边栏", "Collapse Sidebar", lang: lang))
 
                 if !nav.sidebarCollapsed {
                     Spacer()
@@ -153,7 +158,7 @@ struct MainWindowView: View {
                         } label: {
                             HStack(spacing: 6) {
                                 Circle().fill(BentoTheme.accentGreen).frame(width: 6, height: 6)
-                                Text("发现新版本 v\(rel.version)")
+                                Text(L("发现新版本 v\(rel.version)", "Update v\(rel.version)", lang: lang))
                                     .font(.system(size: 11, weight: .medium))
                                     .foregroundStyle(BentoTheme.accentGreen)
                             }
@@ -169,7 +174,7 @@ struct MainWindowView: View {
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(BentoTheme.textTertiary)
                         Spacer()
-                        Text("今日 \(TokenFormat.compact(appState.todayTotals.total))")
+                        Text(L("今日 \(TokenFormat.compact(appState.todayTotals.total))", "Today \(TokenFormat.compact(appState.todayTotals.total))", lang: lang))
                             .font(.system(size: 11, weight: .medium, design: .monospaced))
                             .foregroundStyle(BentoTheme.textSecondary)
                     }
@@ -179,8 +184,9 @@ struct MainWindowView: View {
                 .padding(.bottom, 16)
             }
         }
-        .frame(width: nav.sidebarCollapsed ? 62 : 204)
+        .frame(minWidth: sidebarWidth, idealWidth: sidebarWidth, maxWidth: sidebarWidth)
         .background(BentoTheme.sidebarBg)
+        .layoutPriority(1)
     }
 
     private func sidebarButton(_ tab: MainNavTab) -> some View {
@@ -199,9 +205,10 @@ struct MainWindowView: View {
                     .frame(width: 20)
 
                 if !nav.sidebarCollapsed {
-                    Text(tab.title)
+                    Text(tab.title(lang: lang))
                         .font(.system(size: 13.5, weight: active ? .semibold : .regular))
                         .foregroundStyle(active ? Color.white : BentoTheme.textSecondary)
+                        .lineLimit(1)
                     Spacer()
                 }
             }
@@ -223,7 +230,7 @@ struct MainWindowView: View {
         VStack(spacing: 0) {
             // Top page header
             HStack(spacing: 12) {
-                Text(nav.selectedTab.title)
+                Text(nav.selectedTab.title(lang: lang))
                     .font(.system(size: 24, weight: .bold))
                     .foregroundStyle(BentoTheme.textPrimary)
 
@@ -234,7 +241,7 @@ struct MainWindowView: View {
                     Circle()
                         .fill(BentoTheme.accentGreen)
                         .frame(width: 7, height: 7)
-                    Text("服务运行中")
+                    Text(L("服务运行中", "Running", lang: lang))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(BentoTheme.accentGreen)
                         .lineLimit(1)
@@ -243,7 +250,7 @@ struct MainWindowView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .background(Capsule().fill(BentoTheme.accentGreen.opacity(0.14)))
-                .help("NotiHeader 本地服务监听正常")
+                .help(L("NotiHeader 本地服务监听正常", "NotiHeader local server is running", lang: lang))
             }
             .padding(.horizontal, 24)
             .padding(.top, 22)
@@ -263,11 +270,12 @@ struct MainWindowView: View {
                         ReportingSettingsPageView(appState: appState, vm: settingsVM)
                     }
                 }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 24)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 24)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+        .clipped()
     }
 }
 
@@ -276,6 +284,8 @@ struct MainWindowView: View {
 private struct DashboardPageView: View {
     @ObservedObject var appState: AppState
     @ObservedObject var vm: StatsViewModel
+
+    private var lang: AppLanguage { appState.config.language }
 
     private var activeAgentCount: Int {
         appState.registry.all.filter { spec in
@@ -292,10 +302,10 @@ private struct DashboardPageView: View {
                 metricSparkCard(
                     icon: "arrow.up.right",
                     iconColor: BentoTheme.accentBlue,
-                    title: "输入 / 输出",
+                    title: L("输入 / 输出", "Input / Output", lang: lang),
                     mainValue: TokenFormat.compact(vm.totals.input + vm.totals.output),
-                    subLeft: "输入 \(TokenFormat.compact(vm.totals.input))",
-                    subRight: "输出 \(TokenFormat.compact(vm.totals.output))",
+                    subLeft: L("输入 \(TokenFormat.compact(vm.totals.input))", "In \(TokenFormat.compact(vm.totals.input))", lang: lang),
+                    subRight: L("输出 \(TokenFormat.compact(vm.totals.output))", "Out \(TokenFormat.compact(vm.totals.output))", lang: lang),
                     ratio: vm.totals.input + vm.totals.output > 0
                         ? Double(vm.totals.input) / Double(vm.totals.input + vm.totals.output)
                         : 0.5,
@@ -304,9 +314,9 @@ private struct DashboardPageView: View {
                 metricSparkCard(
                     icon: "bolt.fill",
                     iconColor: BentoTheme.accentGreen,
-                    title: "缓存命中",
+                    title: L("缓存命中", "Cache Read", lang: lang),
                     mainValue: TokenFormat.compact(vm.totals.cacheRead),
-                    subLeft: "写缓存 \(TokenFormat.compact(vm.totals.cacheWrite))",
+                    subLeft: L("写缓存 \(TokenFormat.compact(vm.totals.cacheWrite))", "Write \(TokenFormat.compact(vm.totals.cacheWrite))", lang: lang),
                     subRight: cacheHitRateText,
                     ratio: cacheHitRate,
                     accent: BentoTheme.accentGreen
@@ -315,21 +325,21 @@ private struct DashboardPageView: View {
             .frame(height: 158)
 
             // Row 2: Pill controls bar (Period + Date Stepper + GroupBy)
-            HStack(spacing: 12) {
+            HStack(spacing: 8) {
                 // Period pill segmented switcher
-                HStack(spacing: 4) {
+                HStack(spacing: 2) {
                     ForEach(StatsPeriod.allCases) { p in
                         let selected = vm.period == p
                         Button {
                             vm.period = p
                         } label: {
-                            Text(p.title)
-                                .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
+                            Text(p.title(lang: lang))
+                                .font(.system(size: 12, weight: selected ? .semibold : .medium))
                                 .foregroundStyle(selected ? .white : BentoTheme.textSecondary)
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 7)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6)
                                 .background(
                                     Capsule().fill(selected ? BentoTheme.accentBlue : Color.clear)
                                 )
@@ -345,35 +355,35 @@ private struct DashboardPageView: View {
                 )
 
                 // Date range stepper
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     Button { vm.offset -= 1 } label: {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 11, weight: .semibold))
-                            .frame(width: 24, height: 24)
+                            .frame(width: 22, height: 22)
                     }
                     .buttonStyle(.plain)
                     .disabled(vm.period == .all)
                     .opacity(vm.period == .all ? 0.35 : 0.9)
 
-                    Text(vm.period.label(offset: vm.offset))
-                        .font(.system(size: 12.5, weight: .semibold))
+                    Text(vm.period.label(offset: vm.offset, lang: lang))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(BentoTheme.textPrimary)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
-                        .frame(minWidth: 116)
+                        .frame(minWidth: 100)
                         .multilineTextAlignment(.center)
 
                     Button { vm.offset += 1 } label: {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 11, weight: .semibold))
-                            .frame(width: 24, height: 24)
+                            .frame(width: 22, height: 22)
                     }
                     .buttonStyle(.plain)
                     .disabled(vm.period == .all || vm.offset >= 0)
                     .opacity(vm.period == .all || vm.offset >= 0 ? 0.35 : 0.9)
 
                     if vm.period != .all && vm.offset != 0 {
-                        Button("回到当前") { vm.offset = 0 }
+                        Button(L("回到当前", "Now", lang: lang)) { vm.offset = 0 }
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(BentoTheme.accentBlue)
                             .lineLimit(1)
@@ -381,30 +391,30 @@ private struct DashboardPageView: View {
                             .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
                 .background(
                     Capsule()
                         .fill(BentoTheme.cardBg)
                         .overlay(Capsule().stroke(BentoTheme.cardBorder, lineWidth: 1))
                 )
 
-                Spacer(minLength: 8)
+                Spacer(minLength: 4)
 
                 // GroupBy pill switcher
-                HStack(spacing: 4) {
+                HStack(spacing: 2) {
                     ForEach(GroupBy.allCases) { g in
                         let selected = vm.groupBy == g
                         Button {
                             vm.groupBy = g
                         } label: {
-                            Text("按\(g.title)")
-                                .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
+                            Text(lang == .en ? g.title(lang: lang) : "按\(g.title(lang: lang))")
+                                .font(.system(size: 12, weight: selected ? .semibold : .medium))
                                 .foregroundStyle(selected ? .white : BentoTheme.textSecondary)
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
-                                .padding(.horizontal, 13)
-                                .padding(.vertical, 7)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6)
                                 .background(
                                     Capsule().fill(selected ? BentoTheme.accentBlue : Color.clear)
                                 )
@@ -435,7 +445,7 @@ private struct DashboardPageView: View {
                                 .font(.system(size: 12, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(BentoTheme.accentBlue)
                         } else {
-                            Text("悬停柱状图查看详情 · 共 \(vm.totals.calls) 次调用")
+                            Text(L("悬停柱状图查看详情 · 共 \(vm.totals.calls) 次调用", "Hover bars for details · \(vm.totals.calls) calls", lang: lang))
                                 .font(.system(size: 12, design: .monospaced))
                                 .foregroundStyle(BentoTheme.textSecondary)
                         }
@@ -446,7 +456,7 @@ private struct DashboardPageView: View {
                             Image(systemName: "chart.bar.xaxis")
                                 .font(.system(size: 26))
                                 .foregroundStyle(BentoTheme.textTertiary)
-                            Text("该时段暂无 Token 记录")
+                            Text(L("该时段暂无 Token 记录", "No token usage in this period", lang: lang))
                                 .font(.system(size: 13, weight: .medium))
                                 .foregroundStyle(BentoTheme.textSecondary)
                         }
@@ -562,7 +572,7 @@ private struct DashboardPageView: View {
             BentoCard(padding: 18) {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Text("按\(vm.groupBy.title)明细")
+                        Text(lang == .en ? "Breakdown by \(vm.groupBy.title(lang: lang))" : "按\(vm.groupBy.title(lang: lang))明细")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(BentoTheme.textPrimary)
                         Text("\(vm.breakdown.count)")
@@ -575,21 +585,21 @@ private struct DashboardPageView: View {
                     }
 
                     if vm.breakdown.isEmpty {
-                        Text("该时段暂无明细数据")
+                        Text(L("该时段暂无明细数据", "No breakdown data for this period", lang: lang))
                             .font(.system(size: 13))
                             .foregroundStyle(BentoTheme.textTertiary)
                             .frame(maxWidth: .infinity, minHeight: 72)
                     } else {
                         // Table header
                         HStack(spacing: 10) {
-                            Text(vm.groupBy.title)
+                            Text(vm.groupBy.title(lang: lang))
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                            Text("输入").frame(width: 72, alignment: .trailing)
-                            Text("输出").frame(width: 72, alignment: .trailing)
-                            Text("缓存读").frame(width: 78, alignment: .trailing)
-                            Text("调用").frame(width: 56, alignment: .trailing)
-                            Text("总计").frame(width: 80, alignment: .trailing)
-                            Text("占比").frame(width: 52, alignment: .trailing)
+                            Text(L("输入", "Input", lang: lang)).frame(width: 72, alignment: .trailing)
+                            Text(L("输出", "Output", lang: lang)).frame(width: 72, alignment: .trailing)
+                            Text(L("缓存读", "Cache", lang: lang)).frame(width: 78, alignment: .trailing)
+                            Text(L("调用", "Calls", lang: lang)).frame(width: 56, alignment: .trailing)
+                            Text(L("总计", "Total", lang: lang)).frame(width: 80, alignment: .trailing)
+                            Text(L("占比", "Share", lang: lang)).frame(width: 52, alignment: .trailing)
                         }
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(BentoTheme.textTertiary)
@@ -617,13 +627,13 @@ private struct DashboardPageView: View {
                             Image(systemName: "waveform.path.ecg")
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(BentoTheme.textSecondary)
-                            Text("状态")
+                            Text(L("状态", "Status", lang: lang))
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(BentoTheme.textSecondary)
                         }
                         HStack(spacing: 5) {
                             Circle().fill(BentoTheme.accentGreen).frame(width: 6, height: 6)
-                            Text("运行中")
+                            Text(L("运行中", "Active", lang: lang))
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(BentoTheme.accentGreen)
                         }
@@ -640,18 +650,18 @@ private struct DashboardPageView: View {
 
                     HStack(spacing: 18) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("调用次数")
+                            Text(L("调用次数", "Calls", lang: lang))
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(BentoTheme.textTertiary)
-                            Text("\(vm.totals.calls) 次")
+                            Text(lang == .en ? "\(vm.totals.calls)" : "\(vm.totals.calls) 次")
                                 .font(.system(size: 13, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(BentoTheme.textPrimary)
                         }
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("已接入工具")
+                            Text(L("已接入工具", "Agents", lang: lang))
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(BentoTheme.textTertiary)
-                            Text("\(activeAgentCount) 个")
+                            Text(lang == .en ? "\(activeAgentCount)" : "\(activeAgentCount) 个")
                                 .font(.system(size: 13, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(BentoTheme.textPrimary)
                         }
@@ -681,10 +691,10 @@ private struct DashboardPageView: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .help("立即同步本机 AI 工具 Token 日志")
+                .help(L("立即同步本机 AI 工具 Token 日志", "Sync local AI token logs now", lang: lang))
             }
         }
-        .frame(minWidth: 320, maxWidth: .infinity)
+        .frame(minWidth: 260, maxWidth: .infinity)
     }
 
     private func metricSparkCard(
@@ -806,10 +816,10 @@ private struct DashboardPageView: View {
 
     private var chartTitle: String {
         switch vm.period {
-        case .day:   return "今日每小时消耗"
-        case .daily: return "每日消耗趋势"
-        case .month: return "每月消耗趋势"
-        case .all:   return "历史月度趋势"
+        case .day:   return L("今日每小时消耗", "Hourly Usage", lang: lang)
+        case .daily: return L("每日消耗趋势", "Daily Usage Trend", lang: lang)
+        case .month: return L("每月消耗趋势", "Monthly Usage Trend", lang: lang)
+        case .all:   return L("历史月度趋势", "All-Time Monthly Trend", lang: lang)
         }
     }
 
@@ -843,7 +853,7 @@ private struct DashboardPageView: View {
 
     private func bucketLabel(_ bucket: Date) -> String {
         let df = DateFormatter()
-        df.locale = Locale(identifier: "zh_CN")
+        df.locale = Locale(identifier: lang == .en ? "en_US_POSIX" : "zh_CN")
         switch vm.period.bucket {
         case .hour:
             df.dateFormat = "HH:00"
@@ -853,7 +863,7 @@ private struct DashboardPageView: View {
             df.dateFormat = "yyyy-MM-dd"
             return df.string(from: bucket)
         case .month:
-            df.dateFormat = "yyyy 年 MM 月"
+            df.dateFormat = lang == .en ? "MMM yyyy" : "yyyy 年 MM 月"
             return df.string(from: bucket)
         }
     }
@@ -872,7 +882,7 @@ private struct DashboardPageView: View {
                     .foregroundStyle(.white)
             }
             if items.isEmpty {
-                Text("该时段无消耗记录")
+                Text(L("该时段无消耗记录", "No usage in this bucket", lang: lang))
                     .font(.system(size: 11))
                     .foregroundStyle(BentoTheme.textTertiary)
             } else {
@@ -912,7 +922,9 @@ private struct DashboardPageView: View {
     }
 
     private var cacheHitRateText: String {
-        String(format: "命中率 %.0f%%", cacheHitRate * 100)
+        lang == .en
+            ? String(format: "Hit %.0f%%", cacheHitRate * 100)
+            : String(format: "命中率 %.0f%%", cacheHitRate * 100)
     }
 
     private func shareText(_ share: Double) -> String {
@@ -927,6 +939,8 @@ private struct NotificationsSettingsPageView: View {
     @ObservedObject var appState: AppState
     @ObservedObject var vm: SettingsViewModel
 
+    private var lang: AppLanguage { appState.config.language }
+
     var body: some View {
         VStack(spacing: 14) {
             // Quick toggles row (like the screenshot's System Proxy / TUN cards)
@@ -938,9 +952,9 @@ private struct NotificationsSettingsPageView: View {
                             Image(systemName: "speaker.wave.2.fill").foregroundStyle(BentoTheme.accentBlue)
                         }
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("启用提示音")
+                            Text(L("启用提示音", "Enable Sounds", lang: lang))
                                 .font(.system(size: 13.5, weight: .semibold))
-                            Text(appState.config.soundEnabled ? "已开启" : "已静音")
+                            Text(appState.config.soundEnabled ? L("已开启", "Enabled", lang: lang) : L("已静音", "Muted", lang: lang))
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(BentoTheme.textSecondary)
                         }
@@ -962,9 +976,9 @@ private struct NotificationsSettingsPageView: View {
                             Image(systemName: "sparkles").foregroundStyle(BentoTheme.accentGreen)
                         }
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("开始工作轻音")
+                            Text(L("开始工作轻音", "Start Working Chime", lang: lang))
                                 .font(.system(size: 13.5, weight: .semibold))
-                            Text(appState.config.workingSoundEnabled ? "开始任务时轻声提示" : "已关闭")
+                            Text(appState.config.workingSoundEnabled ? L("开始任务时轻声提示", "Soft ding when a task starts", lang: lang) : L("已关闭", "Disabled", lang: lang))
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(BentoTheme.textSecondary)
                         }
@@ -984,25 +998,25 @@ private struct NotificationsSettingsPageView: View {
             // Sound & Notch Behavior Bento Card
             BentoCard(padding: 18) {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("提示音与刘海收起")
+                    Text(L("提示音与刘海收起", "Sound & Notch Behavior", lang: lang))
                         .font(.system(size: 14, weight: .semibold))
 
                     HStack {
-                        Text("开始工作轻音").frame(width: 110, alignment: .leading).foregroundStyle(BentoTheme.textSecondary)
+                        Text(L("开始工作轻音", "Start Sound", lang: lang)).frame(width: 110, alignment: .leading).foregroundStyle(BentoTheme.textSecondary)
                         Picker("", selection: Binding(
                             get: { appState.config.workingSoundName },
                             set: { v in appState.updateConfig { $0.workingSoundName = v } }
                         )) {
-                            ForEach(SoundPlayer.systemSounds, id: \.self) { Text(SoundPlayer.displayName(for: $0)).tag($0) }
+                            ForEach(SoundPlayer.systemSounds, id: \.self) { Text(SoundPlayer.displayName(for: $0, lang: lang)).tag($0) }
                         }
                         .labelsHidden()
                         .frame(width: 180)
-                        Button("试听") {
+                        Button(L("试听", "Preview", lang: lang)) {
                             SoundPlayer.play(named: appState.config.workingSoundName, volume: Float(appState.config.workingSoundVolume))
                         }
                         .buttonStyle(.bordered)
                         Spacer()
-                        Text("音量 \(Int((appState.config.workingSoundVolume * 100).rounded()))%")
+                        Text(L("音量 \(Int((appState.config.workingSoundVolume * 100).rounded()))%", "Vol \(Int((appState.config.workingSoundVolume * 100).rounded()))%", lang: lang))
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(BentoTheme.textSecondary)
                         Slider(
@@ -1020,16 +1034,16 @@ private struct NotificationsSettingsPageView: View {
                     Divider().overlay(Color.white.opacity(0.06))
 
                     HStack {
-                        Text("完成强提醒音").frame(width: 110, alignment: .leading).foregroundStyle(BentoTheme.textSecondary)
+                        Text(L("完成强提醒音", "Done Sound", lang: lang)).frame(width: 110, alignment: .leading).foregroundStyle(BentoTheme.textSecondary)
                         Picker("", selection: Binding(
                             get: { appState.config.soundName },
                             set: { v in appState.updateConfig { $0.soundName = v } }
                         )) {
-                            ForEach(SoundPlayer.systemSounds, id: \.self) { Text(SoundPlayer.displayName(for: $0)).tag($0) }
+                            ForEach(SoundPlayer.systemSounds, id: \.self) { Text(SoundPlayer.displayName(for: $0, lang: lang)).tag($0) }
                         }
                         .labelsHidden()
                         .frame(width: 180)
-                        Button("试听") {
+                        Button(L("试听", "Preview", lang: lang)) {
                             SoundPlayer.play(
                                 named: appState.config.soundName,
                                 volume: Float(appState.config.completedSoundVolume),
@@ -1039,7 +1053,7 @@ private struct NotificationsSettingsPageView: View {
                         }
                         .buttonStyle(.bordered)
                         Spacer()
-                        Text("音量 \(Int((appState.config.completedSoundVolume * 100).rounded()))%")
+                        Text(L("音量 \(Int((appState.config.completedSoundVolume * 100).rounded()))%", "Vol \(Int((appState.config.completedSoundVolume * 100).rounded()))%", lang: lang))
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(BentoTheme.textSecondary)
                         Slider(
@@ -1054,11 +1068,11 @@ private struct NotificationsSettingsPageView: View {
                     }
                     .disabled(!appState.config.soundEnabled)
 
-                    HStack(spacing: 8) {
-                        Text("内置铃声速听").frame(width: 110, alignment: .leading).foregroundStyle(BentoTheme.textTertiary)
+                    HStack(spacing: 6) {
+                        Text(L("内置铃声速听", "Built-in Chimes", lang: lang)).frame(width: 110, alignment: .leading).foregroundStyle(BentoTheme.textTertiary)
                         ForEach(SoundPlayer.customChimes, id: \.id) { sample in
                             let selected = appState.config.soundName == sample.id
-                            Button(sample.label) {
+                            Button(SoundPlayer.shortLabel(for: sample.id, lang: lang)) {
                                 appState.updateConfig { $0.soundName = sample.id }
                                 SoundPlayer.play(
                                     named: sample.id,
@@ -1071,14 +1085,14 @@ private struct NotificationsSettingsPageView: View {
                             .foregroundStyle(selected ? .white : BentoTheme.textSecondary)
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 11)
+                            .padding(.horizontal, 9)
                             .padding(.vertical, 6)
                             .background(Capsule().fill(selected ? BentoTheme.accentBlue : BentoTheme.cardBgElevated))
                             .buttonStyle(.plain)
                         }
-                        Spacer()
+                        Spacer(minLength: 4)
                         if SoundPlayer.isCustomChime(appState.config.soundName) {
-                            Text(String(format: "时长 %.1fs", appState.config.completedSoundDuration))
+                            Text(lang == .en ? String(format: "Len %.1fs", appState.config.completedSoundDuration) : String(format: "时长 %.1fs", appState.config.completedSoundDuration))
                                 .font(.system(size: 12, design: .monospaced))
                                 .foregroundStyle(BentoTheme.textSecondary)
                                 .lineLimit(1)
@@ -1090,7 +1104,7 @@ private struct NotificationsSettingsPageView: View {
                                 ),
                                 in: 0.8...3.4
                             )
-                            .frame(width: 120)
+                            .frame(width: 100)
                             .tint(BentoTheme.accentBlue)
                         }
                     }
@@ -1099,7 +1113,7 @@ private struct NotificationsSettingsPageView: View {
                     Divider().overlay(Color.white.opacity(0.06))
 
                     HStack {
-                        Text("需操作提示音").frame(width: 110, alignment: .leading).foregroundStyle(BentoTheme.textSecondary)
+                        Text(L("需操作提示音", "Attention Sound", lang: lang)).frame(width: 110, alignment: .leading).foregroundStyle(BentoTheme.textSecondary)
                         Picker("", selection: Binding(
                             get: { appState.config.attentionSoundName },
                             set: { v in appState.updateConfig { $0.attentionSoundName = v } }
@@ -1108,12 +1122,12 @@ private struct NotificationsSettingsPageView: View {
                         }
                         .labelsHidden()
                         .frame(width: 180)
-                        Button("试听") {
+                        Button(L("试听", "Preview", lang: lang)) {
                             SoundPlayer.play(named: appState.config.attentionSoundName, volume: Float(appState.config.completedSoundVolume))
                         }
                         .buttonStyle(.bordered)
                         Spacer()
-                        Text("自动收起 \(Int(appState.config.displaySeconds)) 秒")
+                        Text(L("自动收起 \(Int(appState.config.displaySeconds)) 秒", "Auto-hide \(Int(appState.config.displaySeconds))s", lang: lang))
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(BentoTheme.textSecondary)
                         Slider(
@@ -1138,24 +1152,26 @@ private struct NotificationsSettingsPageView: View {
                             Circle()
                                 .fill(vm.axTrusted ? BentoTheme.accentGreen : BentoTheme.accentOrange)
                                 .frame(width: 8, height: 8)
-                            Text("侧边栏会话定位（辅助功能 / 设备控制和数据访问）")
+                            Text(L("侧边栏会话定位（辅助功能 / 设备控制和数据访问）", "Sidebar Session Jump (Accessibility Permission)", lang: lang))
                                 .font(.system(size: 14, weight: .semibold))
                         }
                         Spacer()
                         if !vm.axTrusted {
-                            Button("前往授权") { AXSidebarNavigator.requestPermission() }
+                            Button(L("前往授权", "Grant Access", lang: lang)) { AXSidebarNavigator.requestPermission() }
                                 .buttonStyle(.borderedProminent)
                                 .tint(BentoTheme.accentBlue)
-                            Button("定位 App") { AXSidebarNavigator.revealAppInFinder() }
+                            Button(L("定位 App", "Reveal App", lang: lang)) { AXSidebarNavigator.revealAppInFinder() }
                                 .buttonStyle(.bordered)
                         }
-                        Button("刷新状态") { vm.refreshAXStatus() }
+                        Button(L("刷新状态", "Refresh", lang: lang)) { vm.refreshAXStatus() }
                             .buttonStyle(.bordered)
                     }
 
                     Text(vm.axTrusted
-                         ? "已授权：点击刘海提醒时可自动切换到 Antigravity / 千问 / 豆包工作 的对应侧边栏会话。"
-                         : "未授权：授权后点击刘海提醒可直接切换桌面客户端侧边栏会话；未授权时仍可正常激活窗口。")
+                         ? L("已授权：点击刘海提醒时可自动切换到 Antigravity / 千问 / 豆包工作 的对应侧边栏会话。",
+                             "Granted: Clicking a notch alert automatically selects the matching sidebar conversation in desktop clients.", lang: lang)
+                         : L("未授权：授权后点击刘海提醒可直接切换桌面客户端侧边栏会话；未授权时仍可正常激活窗口。",
+                             "Not granted: Grant Accessibility to jump directly to sidebar conversations; window activation still works without it.", lang: lang))
                         .font(.system(size: 12.5))
                         .foregroundStyle(vm.axTrusted ? BentoTheme.accentGreen : BentoTheme.textSecondary)
                 }
@@ -1170,28 +1186,34 @@ private struct HooksSettingsPageView: View {
     @ObservedObject var appState: AppState
     @ObservedObject var vm: SettingsViewModel
 
+    private var lang: AppLanguage { appState.config.language }
+
     var body: some View {
         VStack(spacing: 14) {
             // Connected Agents Bento Card
             BentoCard(padding: 18) {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Text("自动 Hook 与日志监听接入")
+                        Text(L("自动 Hook 与日志监听接入", "Automatic Hooks & Log Watchers", lang: lang))
                             .font(.system(size: 14, weight: .semibold))
                         Spacer()
-                        Button("检测并安装全部") {
+                        Button(L("检测并安装全部", "Detect & Install All", lang: lang)) {
                             let res = appState.installDetectedHooks()
                             let installed = res.filter(\.detected).map { "\($0.agentName): \($0.message)" }
-                            vm.hookStatusBanner = installed.isEmpty ? "未检测到受支持的 AI 工具目录" : installed.joined(separator: "；")
+                            vm.hookStatusBanner = installed.isEmpty
+                                ? L("未检测到受支持的 AI 工具目录", "No supported AI agent directories detected", lang: lang)
+                                : installed.joined(separator: lang == .en ? "; " : "；")
                             vm.hookCheckVersion += 1
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(BentoTheme.accentBlue)
 
-                        Button("卸载全部 Hook") {
+                        Button(L("卸载全部 Hook", "Uninstall All", lang: lang)) {
                             let res = appState.uninstallAllHooks()
                             let removed = res.filter(\.changed).map(\.agentName)
-                            vm.hookStatusBanner = removed.isEmpty ? "没有可卸载的 NotiHeader Hook" : "已卸载: \(removed.joined(separator: ", "))"
+                            vm.hookStatusBanner = removed.isEmpty
+                                ? L("没有可卸载的 NotiHeader Hook", "No NotiHeader hooks found to uninstall", lang: lang)
+                                : L("已卸载: \(removed.joined(separator: ", "))", "Uninstalled: \(removed.joined(separator: ", "))", lang: lang)
                             vm.hookCheckVersion += 1
                         }
                         .buttonStyle(.bordered)
@@ -1207,9 +1229,11 @@ private struct HooksSettingsPageView: View {
                             HStack(spacing: 10) {
                                 AgentBrandIconView(spec: spec, size: 36, showCLIBadge: spec.id == "codebuddy")
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(spec.name)
+                                    Text(StatsViewModel.localizedAgentName(spec, lang: lang))
                                         .font(.system(size: 13, weight: .semibold))
-                                    Text(isWatch ? "日志监听中" : (installed ? "Hook 已安装" : "未安装"))
+                                    Text(isWatch
+                                         ? L("日志监听中", "Watching logs", lang: lang)
+                                         : (installed ? L("Hook 已安装", "Hook installed", lang: lang) : L("未安装", "Not installed", lang: lang)))
                                         .font(.system(size: 11))
                                         .foregroundStyle(installed ? BentoTheme.accentGreen : BentoTheme.textTertiary)
                                 }
@@ -1226,7 +1250,7 @@ private struct HooksSettingsPageView: View {
                                 .labelsHidden()
                                 .toggleStyle(.switch)
                                 .tint(BentoTheme.accentBlue)
-                                .help(muted ? "已静音，点击开启提醒" : "提醒已开启")
+                                .help(muted ? L("已静音，点击开启提醒", "Muted — click to enable", lang: lang) : L("提醒已开启", "Alerts enabled", lang: lang))
                             }
                             .padding(12)
                             .background(RoundedRectangle(cornerRadius: 12).fill(BentoTheme.cardBgElevated))
@@ -1245,20 +1269,21 @@ private struct HooksSettingsPageView: View {
             BentoCard(padding: 18) {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("用户自定义 JSON 插件")
+                        Text(L("用户自定义 JSON 插件", "Custom JSON Plugins", lang: lang))
                             .font(.system(size: 14, weight: .semibold))
-                        Text("放入 ~/Library/Application Support/NotiHeader/agents 即可零代码接入新 AI 工具")
+                        Text(L("放入 ~/Library/Application Support/NotiHeader/agents 即可零代码接入新 AI 工具",
+                               "Drop JSON plugin files into ~/Library/Application Support/NotiHeader/agents to add new agents", lang: lang))
                             .font(.system(size: 12))
                             .foregroundStyle(BentoTheme.textSecondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
                     Spacer()
-                    Button("打开插件目录") {
+                    Button(L("打开插件目录", "Open Folder", lang: lang)) {
                         NSWorkspace.shared.open(Paths.agentsDir)
                     }
                     .buttonStyle(.bordered)
-                    Button("重新加载插件") {
+                    Button(L("重新加载插件", "Reload Plugins", lang: lang)) {
                         appState.reloadPlugins()
                         vm.hookCheckVersion += 1
                     }
@@ -1269,11 +1294,13 @@ private struct HooksSettingsPageView: View {
     }
 }
 
-// MARK: - Page 4: Collection, Reporting & Updates
+// MARK: - Page 4: Collection, Reporting & General Settings
 
 private struct ReportingSettingsPageView: View {
     @ObservedObject var appState: AppState
     @ObservedObject var vm: SettingsViewModel
+
+    private var lang: AppLanguage { appState.config.language }
 
     var body: some View {
         VStack(spacing: 14) {
@@ -1281,29 +1308,29 @@ private struct ReportingSettingsPageView: View {
             BentoCard(padding: 18) {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Text("本地定时采集")
+                        Text(L("本地定时采集", "Local Token Collection", lang: lang))
                             .font(.system(size: 14, weight: .semibold))
                         Spacer()
                         if let t = appState.lastCollectTime {
-                            Text("上次同步：\(t.formatted(date: .omitted, time: .standard))")
+                            Text(L("上次同步：\(t.formatted(date: .omitted, time: .standard))", "Last sync: \(t.formatted(date: .omitted, time: .standard))", lang: lang))
                                 .font(.system(size: 12, design: .monospaced))
                                 .foregroundStyle(BentoTheme.textSecondary)
                         }
                     }
                     HStack(spacing: 10) {
-                        Text("采集周期（秒）").foregroundStyle(BentoTheme.textSecondary)
+                        Text(L("采集周期（秒）", "Interval (sec)", lang: lang)).foregroundStyle(BentoTheme.textSecondary)
                         TextField("", value: $vm.collectSeconds, format: .number)
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 80)
-                        Button("应用") {
+                        Button(L("应用", "Apply", lang: lang)) {
                             appState.updateConfig { $0.collectIntervalSeconds = max(15, vm.collectSeconds) }
                         }
                         .buttonStyle(.bordered)
                         Spacer()
-                        Button("立即采集") { appState.collectNow(rescan: false) }
+                        Button(L("立即采集", "Sync Now", lang: lang)) { appState.collectNow(rescan: false) }
                             .buttonStyle(.borderedProminent)
                             .tint(BentoTheme.accentBlue)
-                        Button("全量重扫") { appState.collectNow(rescan: true) }
+                        Button(L("全量重扫", "Full Rescan", lang: lang)) { appState.collectNow(rescan: true) }
                             .buttonStyle(.bordered)
                     }
                 }
@@ -1312,28 +1339,28 @@ private struct ReportingSettingsPageView: View {
             // Optional Remote HTTP Reporting Card
             BentoCard(padding: 18) {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("可选：远端定时 HTTP 上报（留空即纯本地运行）")
+                    Text(L("可选：远端定时 HTTP 上报（留空即纯本地运行）", "Optional: Remote HTTP Reporting (leave blank for local-only)", lang: lang))
                         .font(.system(size: 14, weight: .semibold))
 
                     VStack(spacing: 10) {
                         HStack {
-                            Text("上报 URL").frame(width: 90, alignment: .leading).foregroundStyle(BentoTheme.textSecondary)
-                            TextField("https://example.com/api/tokens（非本机需 HTTPS）", text: $vm.reportURL)
+                            Text(L("上报 URL", "Endpoint URL", lang: lang)).frame(width: 96, alignment: .leading).foregroundStyle(BentoTheme.textSecondary)
+                            TextField(L("https://example.com/api/tokens（非本机需 HTTPS）", "https://example.com/api/tokens (HTTPS required for remote)", lang: lang), text: $vm.reportURL)
                                 .textFieldStyle(.roundedBorder)
                         }
                         HStack {
-                            Text("Bearer Token").frame(width: 90, alignment: .leading).foregroundStyle(BentoTheme.textSecondary)
-                            SecureField("可选，独立 0600 文件存储", text: $vm.reportToken)
+                            Text("Bearer Token").frame(width: 96, alignment: .leading).foregroundStyle(BentoTheme.textSecondary)
+                            SecureField(L("可选，独立 0600 文件存储", "Optional, stored in a 0600 local secret file", lang: lang), text: $vm.reportToken)
                                 .textFieldStyle(.roundedBorder)
                         }
                         HStack {
-                            Text("上报间隔").frame(width: 90, alignment: .leading).foregroundStyle(BentoTheme.textSecondary)
+                            Text(L("上报间隔", "Interval", lang: lang)).frame(width: 96, alignment: .leading).foregroundStyle(BentoTheme.textSecondary)
                             TextField("", value: $vm.reportMinutes, format: .number)
                                 .textFieldStyle(.roundedBorder)
                                 .frame(width: 80)
-                            Text("分钟").foregroundStyle(BentoTheme.textSecondary)
+                            Text(L("分钟", "min", lang: lang)).foregroundStyle(BentoTheme.textSecondary)
                             Spacer()
-                            Toggle("仅上报项目目录名（隐藏本机路径）", isOn: Binding(
+                            Toggle(L("仅上报项目目录名（隐藏本机路径）", "Send project basename only (hide local path)", lang: lang), isOn: Binding(
                                 get: { appState.config.reportAnonymizeProject },
                                 set: { v in appState.updateConfig { $0.reportAnonymizeProject = v } }
                             ))
@@ -1343,9 +1370,9 @@ private struct ReportingSettingsPageView: View {
                     }
 
                     HStack(spacing: 10) {
-                        Button("保存配置") { saveReportConfig() }
+                        Button(L("保存配置", "Save", lang: lang)) { saveReportConfig() }
                             .buttonStyle(.bordered)
-                        Button("立即上报增量") {
+                        Button(L("立即上报增量", "Report Delta Now", lang: lang)) {
                             saveReportConfig()
                             appState.reportNow(fullHistory: false)
                         }
@@ -1353,7 +1380,7 @@ private struct ReportingSettingsPageView: View {
                         .tint(BentoTheme.accentBlue)
                         .disabled(vm.reportURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || appState.isReporting)
 
-                        Button("一次性上报全部历史") {
+                        Button(L("一次性上报全部历史", "Report All History", lang: lang)) {
                             saveReportConfig()
                             appState.reportNow(fullHistory: true)
                         }
@@ -1367,24 +1394,62 @@ private struct ReportingSettingsPageView: View {
                 }
             }
 
-            // General: Launch at Login & Updates Card
+            // General: Language, Launch at Login & Updates Card
             BentoCard(padding: 18) {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
-                        Text("启动与更新")
+                        Text(L("通用与更新", "General & Updates", lang: lang))
                             .font(.system(size: 14, weight: .semibold))
                         Spacer()
-                        Text("当前版本 v\(UpdateChecker.currentVersion)")
+                        Text(L("当前版本 v\(UpdateChecker.currentVersion)", "Version v\(UpdateChecker.currentVersion)", lang: lang))
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(BentoTheme.textSecondary)
                     }
 
+                    // Language switcher row
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L("界面语言", "Language", lang: lang))
+                                .font(.system(size: 13, weight: .medium))
+                            Text(L("切换中文或英文界面，立即生效", "Switch between Chinese and English immediately", lang: lang))
+                                .font(.system(size: 11))
+                                .foregroundStyle(BentoTheme.textTertiary)
+                        }
+                        Spacer()
+                        HStack(spacing: 4) {
+                            ForEach(AppLanguage.allCases) { option in
+                                let selected = appState.config.language == option
+                                Button {
+                                    appState.updateConfig { $0.language = option }
+                                } label: {
+                                    Text(option.displayName)
+                                        .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                                        .foregroundStyle(selected ? .white : BentoTheme.textSecondary)
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 6)
+                                        .background(Capsule().fill(selected ? BentoTheme.accentBlue : Color.clear))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(3)
+                        .background(
+                            Capsule()
+                                .fill(BentoTheme.cardBg)
+                                .overlay(Capsule().stroke(BentoTheme.cardBorder, lineWidth: 1))
+                        )
+                    }
+                    .padding(12)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(BentoTheme.cardBgElevated))
+
                     HStack(spacing: 16) {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("开机自启动")
+                                Text(L("开机自启动", "Launch at Login", lang: lang))
                                     .font(.system(size: 13, weight: .medium))
-                                Text("登录 macOS 时自动在后台运行")
+                                Text(L("登录 macOS 时自动在后台运行", "Start automatically when you log in", lang: lang))
                                     .font(.system(size: 11))
                                     .foregroundStyle(BentoTheme.textTertiary)
                             }
@@ -1402,9 +1467,9 @@ private struct ReportingSettingsPageView: View {
 
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("自动检查更新")
+                                Text(L("自动检查更新", "Auto-Check Updates", lang: lang))
                                     .font(.system(size: 13, weight: .medium))
-                                Text("启动时静默检测新版本")
+                                Text(L("启动时静默检测新版本", "Silently check for updates on launch", lang: lang))
                                     .font(.system(size: 11))
                                     .foregroundStyle(BentoTheme.textTertiary)
                             }
@@ -1422,7 +1487,7 @@ private struct ReportingSettingsPageView: View {
                     }
 
                     HStack(spacing: 10) {
-                        Button(appState.isCheckingUpdate ? "检查中..." : "立即检查更新") {
+                        Button(appState.isCheckingUpdate ? L("检查中...", "Checking...", lang: lang) : L("立即检查更新", "Check for Updates", lang: lang)) {
                             appState.checkForUpdates(interactive: true)
                         }
                         .buttonStyle(.borderedProminent)
@@ -1430,7 +1495,7 @@ private struct ReportingSettingsPageView: View {
                         .disabled(appState.isCheckingUpdate)
 
                         if let rel = appState.latestRelease {
-                            Button("前往下载 v\(rel.version)") {
+                            Button(L("前往下载 v\(rel.version)", "Download v\(rel.version)", lang: lang)) {
                                 NSWorkspace.shared.open(rel.downloadURL ?? rel.pageURL)
                             }
                             .buttonStyle(.bordered)

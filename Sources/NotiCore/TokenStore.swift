@@ -6,8 +6,13 @@ private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.sel
 public enum GroupBy: String, CaseIterable, Codable, Sendable, Identifiable {
     case agent, model, project
     public var id: String { rawValue }
-    public var title: String {
-        switch self { case .agent: return "工具"; case .model: return "模型"; case .project: return "项目" }
+    public var title: String { title(lang: .zh) }
+    public func title(lang: AppLanguage) -> String {
+        switch self {
+        case .agent:   return L("工具", "Agent", lang: lang)
+        case .model:   return L("模型", "Model", lang: lang)
+        case .project: return L("项目", "Project", lang: lang)
+        }
     }
     var column: String { rawValue }
 }

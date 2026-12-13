@@ -17,46 +17,52 @@
 
 ## 🎬 功能演示
 
-<!-- 建议录制 15–30 秒短片（展示：AI 任务完成刘海弹出提醒 -> 点击跳回会话 -> 悬停刘海查看历史 -> 打开暗色 Bento 统计仪表盘），直接拖进 GitHub Issue/README 编辑框生成 mp4 链接，或放入 assets/demo.gif 替换下方占位符 -->
+<!--
+  本地预览可直接播放 assets/demo.mp4（已在 .gitignore 中排除，避免 35MB 视频撑大 Git 仓库）。
+  开源推送到 GitHub 后，只需在 GitHub 网页端编辑 README，将本地 assets/demo.mp4 直接拖入编辑框，
+  GitHub 会自动上传并生成 https://github.com/user-attachments/assets/... 内联播放链接，替换下方 <video> 即可。
+-->
 
-> 📹 **宣传演示视频 / GIF 占位位**
->
-> 将录制的演示视频拖入 GitHub README 编辑器（GitHub 会自动托管并内联播放 `.mp4`），或放入 `assets/demo.gif` 后取消下方注释：
->
-> <!-- ![NotiHeader Demo](assets/demo.gif) -->
+<p align="center">
+  <video src="assets/demo.mp4" controls muted playsinline width="860">
+    你的浏览器暂不支持内联播放，请查看 <a href="assets/demo.mp4">NotiHeader 演示视频</a>。
+  </video>
+</p>
 
 ---
 
 ## ✨ 为什么做 NotiHeader？
 
-同时开着多个 AI 编程助手（Antigravity、Codex、Claude Code、WorkBuddy / CodeBuddy、千问、豆包等）写代码时，常见两个痛点：
-1. **不知道哪个任务跑完了**——切去干别的事，忘了回来看结果，或者要挨个窗口找是哪个标签页完成了。
-2. **不知道每天花了多少 Token**——各家工具日志分散在各自目录，缺少一个跨工具、跨模型、跨项目的本地统计面板。
+同时使用多个 AI 编程助手（Antigravity、Codex、Claude Code、OpenCode、WorkBuddy / CodeBuddy、千问、豆包等）写代码时，常见两个痛点：
 
-**NotiHeader** 专注解决这两件事：**简单、克制、零第三方依赖**（纯 Apple 系统框架 + SQLite3），不做审批拦截、聊天记录渲染或宠物动画。
+1. **不知道哪个任务跑完了**——切去处理别的事务，忘了回来看结果，或者要挨个窗口找是哪个会话完成了。
+2. **不知道每天消耗了多少 Token**——各家工具日志分散在不同目录，缺少一个跨工具、跨模型、跨项目的本地统计面板。
+
+**NotiHeader** 专注解决这两件事：**轻量、克制、零第三方依赖**（纯 Apple 系统框架 + SQLite3），支持 **中文 / English** 一键切换、**开机自启动** 与 **版本检查更新**。
 
 ---
 
 ## 📊 核心功能一：本地 Token 消耗统计
 
-- **全自动本地采集**：后台定时增量读取各 AI 工具本地日志并持久化至 SQLite，支持 `.jsonl` 与 Codex `.jsonl.zst` 压缩历史归档，自动去重与差值计算。
+- **全自动本地采集**：后台定时增量解析各 AI 工具本地日志与数据库（支持 `.jsonl`、Codex `.jsonl.zst` 归档及 OpenCode SQLite WAL），自动去重与差值计算。
 - **暗色 Bento 一体化仪表盘**：Token 统计与设置整合在同一窗口（左侧侧边栏一键切换），关闭窗口自动隐藏程序坞（Dock）图标，顶部菜单栏与刘海保持常驻。
-- **多维度趋势与明细**：
-  - 按 **日（小时级）/ 周 / 月 / 全部** 切换时间范围；
-  - 按 **工具 / 模型 / 项目** 维度查看 Swift Charts 趋势图、输入/输出/缓存命中率与占比明细；
+- **多维度趋势与交互明细**：
+  - 按 **今天（每小时）/ 按日（每日）/ 按月（每月）/ 全部** 切换时间维度，鼠标悬停柱状图实时展示分项明细浮窗；
+  - 按 **工具 / 模型 / 项目** 维度查看 Swift Charts 趋势图、输入 / 输出 / 缓存命中率与占比明细；
+  - **智能项目归属**：自动合并未知/临时目录，并将 Claude Code 子 Agent、OpenCode 子会话及 Git Worktree 归属到主项目仓库下统计；
   - 菜单栏实时显示今日 Token 总消耗，每日 0 点自动刷新并写入日汇总表。
-- **可选远端同步**：默认 100% 本地运行；仅在主动配置远端 HTTPS 地址后按小时分桶同步汇总数据（默认隐藏本机绝对路径）。
+- **纯本地优先，可选远端上报**：默认 100% 本地运行；仅在主动配置远端 HTTPS 地址后按小时分桶同步汇总数据（默认隐藏本机绝对路径）。
 
 ---
 
-## 🔔 核心功能二：刘海与多屏实时提醒
+## 🔔 核心功能二：主屏刘海实时提醒
 
-- **四态状态感知**：区分 **工作中（迷你加载圈 + 轻提示音）/ 已完成（合成钟声强提醒）/ 需操作 / 出错**，支持自动排队（`+N`）与悬停暂停收起。
-- **悬停历史托盘**：鼠标移至屏幕顶部居中，自动展开「进行中」与「最近提醒」列表，随时回看和跳转。
-- **多显示器原生支持**：MacBook 刘海屏贴合硬件刘海，**外接扩展显示器**顶部居中同样支持悬停展开、实时胶囊提醒与直接点击操作。
-- **宿主图标识别与点击精准定位**：
-  - 在 **Orca、iTerm2、Terminal、Warp、Cursor** 等宿主中运行 Agent 时，提醒左侧自动展示实际使用的宿主软件图标；
-  - 点击提醒直接跳回来源：**iTerm2 / Terminal.app** 精准切到对应标签页；**WorkBuddy / Codex** 支持 Deep Link 直达会话；**Antigravity / 千问 / 豆包工作** 支持侧边栏会话定位；其余桌面端与终端一键激活窗口。
+- **主屏专注呈现**：仅在主显示器顶部刘海贴合展示（不打扰扩展屏工作区），无物理刘海的屏幕自动适配顶部居中胶囊。
+- **四态状态感知与可调音效**：区分 **工作中（迷你加载圈 + 轻提示音）/ 已完成（合成钟声强提醒，支持自定义时长与音量）/ 需操作 / 出错**，自动过滤鉴权刷新、空闲等待、后台预测等噪声事件。
+- **悬停历史托盘**：鼠标移至主屏顶部居中，自动展开「进行中」与「最近 5 条提醒」，支持点击跳转与一键清空。
+- **宿主图标 + 模型角标，一眼识别**：
+  - 在 **Orca、Warp、iTerm2、Terminal、Cursor** 等宿主软件中运行 Agent 时，主图标显示实际使用的宿主软件，左下角叠加当前模型/工具品牌角标（Gemini / Claude / Codex / OpenCode / CodeBuddy 等）；
+  - 点击提醒直接跳回来源：**iTerm2 / Terminal.app** 切到对应标签页；**WorkBuddy / Codex** 支持 Deep Link 直达会话；**Antigravity / 千问 / 豆包工作** 支持侧边栏会话定位；其余桌面端与终端一键激活窗口。
 
 ---
 
@@ -65,14 +71,15 @@
 | AI 工具 | 提醒接入方式 | 本地 Token 采集 | 说明 |
 | --- | :---: | :---: | --- |
 | **Antigravity**（桌面端 / CLI / IDE / Orca） | 自动 Hook ✅ | ✅ | 监听 `PreInvocation` / `Stop`（过滤子 Agent 与未空闲状态），支持 `~/.gemini/antigravity*` 与 Orca `agy-sessions` |
-| **Codex**（CLI / 桌面端） | 自动 Hook + 日志监听 ✅ | ✅ | 监听 `UserPromptSubmit` / `Stop` / `PermissionRequest` 及 `rollout-*.jsonl`，支持 `.jsonl.zst` 历史压缩日志 |
-| **Claude Code** | 自动 Hook ✅ | ✅ | 监听 `UserPromptSubmit` / `Stop` / `Notification`，按 `message.id:requestId` 去重 |
+| **Codex**（CLI / 桌面端 / Orca） | 自动 Hook + 日志监听 ✅ | ✅ | 监听 `UserPromptSubmit` / `Stop` / `PermissionRequest` 及 `rollout-*.jsonl`，支持 `.jsonl.zst` 归档，自动屏蔽 Orca 后台预测噪声 |
+| **Claude Code** | 自动 Hook ✅ | ✅ | 监听 `UserPromptSubmit` / `Stop` / `Notification`，子 Agent 自动归属父会话项目目录 |
+| **OpenCode**（CLI / Orca） | 自动插件 ✅ | ✅ | 自动安装 `~/.config/opencode/plugins/notiheader.js`（兼容 v1/v2 与 Orca），增量采集 `~/.local/share/opencode/opencode.db` |
 | **WorkBuddy**（桌面端） | 自动 Hook ✅ | ✅ | 监听 `~/.workbuddy/settings.json`，支持 `workbuddy://chat/{sessionId}` 直达会话 |
 | **CodeBuddy CLI**（WorkBuddy CLI） | 自动 Hook ✅ | ✅ | 监听 `~/.codebuddy/settings.json`，采集 `~/.codebuddy/projects/**/*.jsonl`，点击跳回原终端/宿主 |
 | **豆包工作 (DoubaoWork)** | 日志监听 ✅ | — | 轻量监听 `trajectory.jsonl`，支持侧边栏会话定位（本地无明文 token 字段，不混入估算） |
-| **千问 (Qianwen.app)** | 日志监听 ✅ | 预配 (`usage.jsonl`) | 监听 `thread-events.jsonl` 的开始/完成/取消事件，点击定位对应会话 |
+| **千问 (Qianwen.app)** | 日志监听 ✅ | ✅ | 监听 `thread-events.jsonl` 的开始/完成/取消事件，采集 `usage.jsonl`，点击定位对应会话 |
 | **Muse** | 日志监听 ✅ | — | 监听 `*-transcript.json` 快照状态，点击激活 `Muse.app`（本地无 token 计数） |
-| **Grok / Gemini CLI / 任意 CLI** | `nh run` / JSON 插件 | `nh usage` / JSON 插件 | 三档扩展：零代码包装、仅 JSON 配置或 Swift 插件（见 [docs/ADDING_AGENT.md](docs/ADDING_AGENT.md)） |
+| **Grok / Gemini CLI / 任意 CLI** | `nh run` / JSON 插件 | `nh usage` / JSON 插件 | 三档扩展：零代码包装、声明式 JSON 配置或 Swift 插件（见 [docs/ADDING_AGENT.md](docs/ADDING_AGENT.md)） |
 
 > **安全共存**：Hook 安装器写前自动生成 `.bak-notiheader` 备份，仅按精确标记增删 NotiHeader 条目，不会破坏其他工具的已有配置。
 
@@ -83,7 +90,7 @@
 ### 环境要求
 
 - **macOS 14.0+**（源码原生支持 Apple Silicon 与 Intel Mac）
-- **Swift 6.0+**（仅需安装系统 Command Line Tools，无需完整 Xcode）
+- **Swift 6.0+**（仅需系统 Command Line Tools，无需完整 Xcode）
 
 ### 构建与运行
 
@@ -97,7 +104,7 @@ swift test --enable-swift-testing
 # 2. 构建并打包 dist/NotiHeader.app（含 nh 命令行助手）
 ./scripts/build-app.sh
 
-# 3. 启动应用（首次启动会自动检测已安装的 AI 工具并接入 Hook）
+# 3. 启动应用（首次启动会自动检测已安装的 AI 工具并接入 Hook / 插件）
 open dist/NotiHeader.app
 ```
 
@@ -113,7 +120,7 @@ ln -sf "$HOME/Library/Application Support/NotiHeader/bin/nh" /usr/local/bin/nh
 nh run -- doubao "总结今天的提交"                 # 包装任意 CLI，运行中加载、结束即提醒
 nh notify --agent antigravity -m "构建完成"        # 手动发一条刘海提醒
 nh stats --period day --by model                   # 终端查看今日按模型统计
-nh stats --period week --by agent --json           # JSON 输出便于脚本二次处理
+nh stats --period daily --by agent --json          # JSON 输出便于脚本二次处理
 nh collect && nh report                            # 采集本地日志 / 触发远端上报
 nh install && nh health                            # 管理 Hooks / 检查 App 状态
 ```
@@ -124,9 +131,10 @@ nh install && nh health                            # 管理 Hooks / 检查 App �
 
 ```text
 Sources/
-├── NotiCore/       # 核心库（零 UI 依赖）：AgentSpec 插件注册表、SQLite TokenStore、增量采集器、
-│                   # LogWatcher、HookInstaller、EventProcessor、LocalIPC 鉴权、UsageReporter、UpdateChecker
-├── NotiHeader/     # macOS 应用：多屏刘海浮层 UI、暗色 Bento 一体化仪表盘与设置面板、
+├── NotiCore/       # 核心库（零 UI 依赖）：AgentSpec 插件注册表、SQLite TokenStore、增量采集器
+│                   # （JSONL / Codex / OpenCode）、LogWatcher、HookInstaller、EventProcessor、
+│                   # LocalIPC 鉴权、UsageReporter、UpdateChecker、多语言配置
+├── NotiHeader/     # macOS 应用：主屏刘海浮层 UI、暗色 Bento 一体化仪表盘与设置面板（中/英双语）、
 │                   # 合成提示音、本地 HTTP 服务、FocusJumper & AXSidebarNavigator
 └── nh/             # 极速 CLI 助手：hook / run / notify / usage / collect / stats / install / report
 ```
@@ -137,7 +145,7 @@ Sources/
 
 - **零必需权限**：核心提醒与 Token 统计无需任何系统权限；仅按需可选开启「自动化」（iTerm2/Terminal 切标签页）与「辅助功能」（桌面端侧边栏切会话）。
 - **本地 IPC 鉴权**：本地服务仅绑定 `127.0.0.1`，每次安装生成 256-bit 随机令牌（`0600` 权限），校验 `X-NotiHeader-Token` 与 `Host`，拒绝浏览器跨域请求。
-- **隐私边界**：上报 Bearer Token 独立存放在 `0600` 文件（`.report-token`），非本机上报强制 HTTPS，默认仅上报项目目录名，绝不上传任何对话正文或代码内容。详见 [SECURITY.md](SECURITY.md)。
+- **隐私边界**：远端上报 Bearer Token 独立存放在 `0600` 文件（`.report-token`），非本机上报强制 HTTPS，默认仅上报项目目录名，绝不上传任何对话正文或代码内容。详见 [SECURITY.md](SECURITY.md)。
 
 ---
 
@@ -158,7 +166,7 @@ Sources/
    ```
 3. **开发并验证**：
    - 保持**零第三方依赖**原则（仅使用 Apple 系统框架与 SQLite3）；
-   - 如涉及核心解析/采集/安全逻辑，请在 `Tests/NotiCoreTests/NotiCoreTests.swift` 中补充单元测试；
+   - 如涉及核心解析 / 采集 / 安全逻辑，请在 `Tests/NotiCoreTests/NotiCoreTests.swift` 中补充单元测试；
    - 提交前确保本地测试与打包全部通过：
      ```bash
      swift test --enable-swift-testing

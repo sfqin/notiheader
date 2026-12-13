@@ -103,6 +103,10 @@ public enum EventProcessor {
         // 5. Resolve one-line summary & optional model name (for host-app provider badge).
         let (rawSummary, transcriptModel) = resolveSummaryAndModel(envelope: envelope, hook: hook, kind: kind)
         let resolvedModel = resolveModel(envelope: envelope, transcriptModel: transcriptModel)
+        // Suppress internal host-app background helper turns (e.g. Orca composer next-message prediction).
+        if isInternalBackgroundPrompt(rawSummary, payload: payload) {
+            return nil
+        }
         // Suppress noisy background auth-refresh and idle-prompt notifications (e.g. `auth_success`, `waiting for your input`).
         if kind == .attention {
             let trimmedLower = rawSummary.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -145,6 +149,52 @@ public enum EventProcessor {
     }
 
     // MARK: - Filters
+
+    /// Detects internal host-app background helper prompts (e.g. Orca's `composer_predictions`
+    /// turn: "Do not call any tools and do not continue the task. Write the message the user is most likely to send you next...")
+    /// so neither their `.working` nor `.completed` events pollute the notch.
+    public static func isInternalBackgroundPrompt(_ text: String, payload: JSONValue?) -> Bool {
+        if let payload {
+            for key in ["turn_trigger", "turnTrigger", "thread_source", "threadSource", "generation_trigger"] {
+                if let val = payload.string(at: key)?.lowercased(),
+                   val.contains("composer_prediction") {
+                    return true
+                }
+            }
+            if let prompt = payload.string(at: "prompt"), isPredictionPromptText(prompt) {
+                return true
+            }
+            if let msg = payload.string(at: "last_assistant_message"),
+               msg.trimmingCharacters(in: .whitespacesAndNewlines) == "NO_PREDICTION" {
+                return true
+            }
+        }
+        return isPredictionPromptText(text) || text.trimmingCharacters(in: .whitespacesAndNewlines) == "NO_PREDICTION"
+    }
+
+    private static func isPredictionPromptText(_ text: String) -> Bool {
+        let lower = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lower.isEmpty { return false }
+        return lower.hasPrefix("do not call any tools and do not continue the task")
+            || lower.contains("do not call any tools and do not continue the task.")
+            || lower.contains("write the message the user is most likely to send you next")
+    }
+
+    /// Returns true if an incoming envelope is the start of a background prediction turn,
+    /// along with its session key so the caller can also suppress its follow-up completion event.
+    public static func backgroundPredictionSessionKey(for envelope: HookEnvelope, registry: AgentRegistry = .shared) -> String? {
+        let spec = registry.display(envelope.agent)
+        let payload = envelope.payload
+        let candidateText = envelope.message
+            ?? payload?.string(at: "prompt")
+            ?? ""
+        guard isInternalBackgroundPrompt(candidateText, payload: payload) else { return nil }
+        let sid = envelope.sessionID
+            ?? spec.hook?.sessionField.flatMap { payload?.string(at: $0) }
+            ?? ""
+        guard !sid.isEmpty else { return nil }
+        return "\(spec.id):\(sid)"
+    }
 
     private static func isCancelledPayload(_ payload: JSONValue?) -> Bool {
         guard let payload else { return false }

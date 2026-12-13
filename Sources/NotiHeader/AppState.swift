@@ -29,6 +29,9 @@ final class AppState: ObservableObject {
     private var midnightTimer: Timer?
     private var postEventCollectWork: DispatchWorkItem?
     private var dayChangeObserver: NSObjectProtocol?
+    private var appNapActivity: NSObjectProtocol?
+    /// Tracks active background prediction turns (e.g. Orca Codex composer_predictions) so their follow-up Stop event is also suppressed.
+    private var suppressedPredictionSessions: [String: Date] = [:]
 
     init(store: TokenStore = .shared, registry: AgentRegistry = .shared) {
         self.store = store
@@ -47,6 +50,13 @@ final class AppState: ObservableObject {
     }
 
     func start() {
+        if appNapActivity == nil {
+            // Prevent macOS App Nap from throttling local IPC wakeups and log-watcher timers while allowing normal system sleep.
+            appNapActivity = ProcessInfo.processInfo.beginActivity(
+                options: .userInitiatedAllowingIdleSystemSleep,
+                reason: "NotiHeader local notification server and AI log watcher"
+            )
+        }
         syncHelperFromBundle()
         notch.start()
 
@@ -98,6 +108,10 @@ final class AppState: ObservableObject {
     }
 
     func stop() {
+        if let tok = appNapActivity {
+            ProcessInfo.processInfo.endActivity(tok)
+            appNapActivity = nil
+        }
         notch.stop()
         server?.stop()
         collectTimer?.invalidate()
@@ -159,8 +173,27 @@ final class AppState: ObservableObject {
     // MARK: - Events & Usage
 
     func handleIncomingEvent(_ envelope: HookEnvelope) {
+        let now = Date()
+        suppressedPredictionSessions = suppressedPredictionSessions.filter { $0.value > now }
+
+        if let predKey = EventProcessor.backgroundPredictionSessionKey(for: envelope, registry: registry) {
+            suppressedPredictionSessions[predKey] = now.addingTimeInterval(60)
+            return
+        }
+
         let muted = Set(config.mutedAgents)
         if let note = EventProcessor.process(envelope, registry: registry, mutedAgents: muted) {
+            let sessionKey = (note.sessionID?.isEmpty == false) ? "\(note.agentID):\(note.sessionID!)" : nil
+            if let key = sessionKey, let expiry = suppressedPredictionSessions[key], expiry > now {
+                if note.kind == .working {
+                    // User started a real turn on this session -> lift suppression immediately.
+                    suppressedPredictionSessions.removeValue(forKey: key)
+                } else if note.kind == .completed || note.kind == .cancelled {
+                    // Suppress the completion of the background prediction turn (keep a 5s window to absorb LogWatcher duplicates).
+                    suppressedPredictionSessions[key] = min(expiry, now.addingTimeInterval(5))
+                    return
+                }
+            }
             notch.enqueue(note)
             if note.kind == .completed {
                 schedulePostEventCollect()
@@ -298,7 +331,7 @@ final class AppState: ObservableObject {
         }
 
         watchTimer?.invalidate()
-        watchTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+        watchTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 let watcher = self.logWatcher
@@ -310,7 +343,7 @@ final class AppState: ObservableObject {
                           now.timeIntervalSince(note.timestamp) >= 2.5 else { return nil }
                     return sid
                 }
-                DispatchQueue.global(qos: .utility).async { [weak self] in
+                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                     var events = watcher.poll(registry: reg)
                     if !activeAgyIDs.isEmpty {
                         let stoppedIDs = LogWatcher.stoppedAntigravitySessions(sessionIDs: activeAgyIDs)

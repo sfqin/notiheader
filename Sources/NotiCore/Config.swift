@@ -1,5 +1,25 @@
 import Foundation
 
+/// Supported UI languages.
+public enum AppLanguage: String, CaseIterable, Codable, Sendable, Identifiable {
+    case zh
+    case en
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .zh: return "中文"
+        case .en: return "English"
+        }
+    }
+}
+
+/// Lightweight localization helper (zero external dependencies).
+public func L(_ zh: String, _ en: String, lang: AppLanguage) -> String {
+    lang == .en ? en : zh
+}
+
 /// User settings (stored as JSON in Application Support so both the app and `nh` can read them).
 public struct AppConfig: Codable, Sendable, Equatable {
     public var soundEnabled: Bool = true
@@ -33,6 +53,8 @@ public struct AppConfig: Codable, Sendable, Equatable {
     public var updateRepo: String = ""
     /// Automatically check for updates once on app launch when a repo is configured.
     public var autoCheckUpdates: Bool = true
+    /// UI display language (`zh` or `en`).
+    public var language: AppLanguage = .zh
 
     public init() {}
 
@@ -58,6 +80,7 @@ public struct AppConfig: Codable, Sendable, Equatable {
         hooksAutoInstalled = (try? c.decode(Bool.self, forKey: .hooksAutoInstalled)) ?? d.hooksAutoInstalled
         updateRepo = (try? c.decode(String.self, forKey: .updateRepo)) ?? d.updateRepo
         autoCheckUpdates = (try? c.decode(Bool.self, forKey: .autoCheckUpdates)) ?? d.autoCheckUpdates
+        language = (try? c.decode(AppLanguage.self, forKey: .language)) ?? d.language
     }
 
     public static let reportTokenAccount = "report-token"

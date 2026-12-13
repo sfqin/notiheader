@@ -189,6 +189,32 @@ public enum BuiltinAgents {
           }
         }
         """#,
+        // ───────────────────────── OpenCode (CLI + Orca) ─────────────────────────
+        #"""
+        {
+          "id": "opencode", "name": "OpenCode", "icon": "terminal", "color": "#F59E0B",
+          "bundleIDs": ["ai.opencode.desktop", "dev.opencode.desktop"],
+          "commands": ["opencode"],
+          "hook": {
+            "installer": "opencode-plugin",
+            "eventField": "hook_event_name",
+            "events": {
+              "SessionBusy": "working",
+              "SessionIdle": "completed",
+              "PermissionRequest": "attention",
+              "AskUserQuestion": "attention",
+              "SessionCancelled": "cancelled"
+            },
+            "summaryFields": ["last_assistant_message", "message"],
+            "fallbackFields": ["prompt"],
+            "projectField": "cwd", "sessionField": "session_id", "stdout": "", "timeout": 10
+          },
+          "usage": {
+            "collector": "opencode",
+            "glob": ["~/.local/share/opencode/opencode.db"]
+          }
+        }
+        """#,
         // ───────────────────────── 豆包工作 (DoubaoWork) ─────────────────────────
         #"""
         {

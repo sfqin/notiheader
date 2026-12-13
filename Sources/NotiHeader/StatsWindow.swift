@@ -31,24 +31,41 @@ final class StatsViewModel: ObservableObject {
     }
 
     let appState: AppState
-    private var cancellable: AnyCancellable?
+    private var cancellables = Set<AnyCancellable>()
 
     init(appState: AppState) {
         self.appState = appState
-        self.cancellable = appState.$statsVersion
+        appState.$statsVersion
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.reload() }
+            .store(in: &cancellables)
+        appState.$config
+            .map(\.language)
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.reload() }
+            .store(in: &cancellables)
         reload()
     }
 
     func displayName(for key: String) -> String {
+        let lang = appState.config.language
         switch groupBy {
         case .agent:
-            return appState.registry.display(key).name
+            return Self.localizedAgentName(appState.registry.display(key), lang: lang)
         case .project:
-            return key.isEmpty ? "(未知项目)" : EventProcessor.shortProjectName(key)
+            return key.isEmpty ? L("(未知项目)", "(Unknown Project)", lang: lang) : EventProcessor.shortProjectName(key)
         case .model:
             return key.isEmpty ? "unknown" : key
+        }
+    }
+
+    static func localizedAgentName(_ spec: AgentSpec, lang: AppLanguage) -> String {
+        guard lang == .en else { return spec.name }
+        switch spec.id {
+        case "qwen":   return "Qwen"
+        case "doubao": return "DoubaoWork"
+        default:       return spec.name
         }
     }
 

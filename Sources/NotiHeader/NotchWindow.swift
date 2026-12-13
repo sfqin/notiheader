@@ -85,6 +85,8 @@ final class NotchController: ObservableObject {
 
     // MARK: - Incoming notifications
 
+    var language: AppLanguage { configProvider().language }
+
     func enqueue(_ note: NotchNotification) {
         pruneStaleWorkingSessions(reposition: false)
 
@@ -123,12 +125,17 @@ final class NotchController: ObservableObject {
 
         // Deduplicate hook + log-watcher dual delivery for the same session within 5 seconds
         // (e.g. Codex trusted workspaces firing both hooks.json and rollout-*.jsonl).
+        // Only suppress when it's a dual-channel delivery (one rich, one context-less) or identical summary,
+        // so two fast distinct turns from the same session are never dropped.
         if let sid = note.sessionID, !sid.isEmpty,
            let dupIdx = recent.firstIndex(where: {
-               $0.agentID == note.agentID &&
-               $0.sessionID == sid &&
-               $0.kind == note.kind &&
-               abs(note.timestamp.timeIntervalSince($0.timestamp)) < 5.0
+               guard $0.agentID == note.agentID,
+                     $0.sessionID == sid,
+                     $0.kind == note.kind,
+                     abs(note.timestamp.timeIntervalSince($0.timestamp)) < 5.0 else { return false }
+               let sameSummary = ($0.summary == note.summary)
+               let dualChannel = (hasRichContext($0.context) != hasRichContext(note.context))
+               return sameSummary || dualChannel
            }) {
             let existing = recent[dupIdx]
             let incomingHasRichContext = hasRichContext(note.context)
@@ -149,14 +156,15 @@ final class NotchController: ObservableObject {
         SoundPlayer.play(for: note.kind, config: configProvider())
 
         // If user is already inspecting history tray, keep it updated without jarring jump.
-        if mode == .history {
+        if mode == .history && isVisible {
             repositionForCurrentMode()
             return
         }
 
-        // Coalesce repeated notifications from the same session.
+        // Coalesce repeated notifications from the same session while visible.
         if let sid = note.sessionID, !sid.isEmpty {
-            if current?.agentID == note.agentID, current?.sessionID == sid {
+            if isVisible, current?.agentID == note.agentID, current?.sessionID == sid {
+                collapseFrameWork?.cancel()
                 current = note
                 if !isHovering { scheduleAutoHide(delay: configProvider().displaySeconds) }
                 return
@@ -167,7 +175,7 @@ final class NotchController: ObservableObject {
             }
         }
 
-        if current == nil {
+        if current == nil || !isVisible {
             presentToast(note)
         } else {
             if queue.count >= 10 { queue.removeFirst() }
@@ -426,6 +434,11 @@ final class NotchController: ObservableObject {
             self.current = nil
             self.hoveredRowID = nil
             self.activeHoverDisplayID = nil
+            if !self.queue.isEmpty {
+                let next = self.queue.removeFirst()
+                self.presentToast(next)
+                return
+            }
             self.mode = .idle
             self.positionIdleSensor()
             self.orderAllPanelsFront()
@@ -503,16 +516,17 @@ final class NotchController: ObservableObject {
     }
 
     private func syncScreenPanels() {
-        let screens = NSScreen.screens
+        // Only show notch notifications on the primary display (NSScreen.screens.first); do not render on external/secondary displays.
+        let screens = NSScreen.screens.first.map { [$0] } ?? []
         let liveIDs = Set(screens.map { Self.displayID(for: $0) })
 
-        // Remove panels for disconnected displays.
+        // Remove panels for non-primary or disconnected displays.
         for (did, sp) in screenPanels where !liveIDs.contains(did) {
             sp.panel.orderOut(nil)
             screenPanels.removeValue(forKey: did)
         }
 
-        // Create or refresh panels for all connected displays (built-in + external monitors).
+        // Create or refresh the panel for the primary display.
         for screen in screens {
             let m = Self.metrics(for: screen)
             if var existing = screenPanels[m.displayID] {
@@ -822,7 +836,7 @@ private struct NotchHistoryTray: View {
                     Image(systemName: "bell.slash")
                         .font(.system(size: 12))
                         .foregroundStyle(.white.opacity(0.45))
-                    Text("暂无最近提醒")
+                    Text(L("暂无最近提醒", "No recent alerts", lang: controller.language))
                         .font(.system(size: 12.5))
                         .foregroundStyle(.white.opacity(0.55))
                     Spacer()
@@ -833,7 +847,7 @@ private struct NotchHistoryTray: View {
                 VStack(spacing: 0) {
                     if !controller.workingSessions.isEmpty {
                         HStack {
-                            Text("进行中")
+                            Text(L("进行中", "Working", lang: controller.language))
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(Color(hex: "#38BDF8").opacity(0.9))
                             Text("\(controller.workingSessions.count)")
@@ -854,6 +868,7 @@ private struct NotchHistoryTray: View {
                             ForEach(controller.workingSessions) { note in
                                 HistoryRow(
                                     note: note,
+                                    lang: controller.language,
                                     isHovered: controller.hoveredRowID == note.id,
                                     onHover: { hovering in
                                         controller.hoveredRowID = hovering ? note.id : (controller.hoveredRowID == note.id ? nil : controller.hoveredRowID)
@@ -870,7 +885,7 @@ private struct NotchHistoryTray: View {
                     if !controller.recent.isEmpty {
                         // Header
                         HStack {
-                            Text("最近提醒")
+                            Text(L("最近提醒", "Recent Alerts", lang: controller.language))
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(.white.opacity(0.68))
                             Text("\(controller.recent.count)")
@@ -880,7 +895,7 @@ private struct NotchHistoryTray: View {
                                 .padding(.vertical, 1)
                                 .background(Capsule().fill(Color.white.opacity(0.14)))
                             Spacer()
-                            Button("清空") {
+                            Button(L("清空", "Clear", lang: controller.language)) {
                                 controller.clearHistory()
                             }
                             .font(.system(size: 11, weight: .medium))
@@ -897,6 +912,7 @@ private struct NotchHistoryTray: View {
                             ForEach(controller.recent) { note in
                                 HistoryRow(
                                     note: note,
+                                    lang: controller.language,
                                     isHovered: controller.hoveredRowID == note.id,
                                     onHover: { hovering in
                                         controller.hoveredRowID = hovering ? note.id : (controller.hoveredRowID == note.id ? nil : controller.hoveredRowID)
@@ -919,6 +935,7 @@ private struct NotchHistoryTray: View {
 
 private struct HistoryRow: View {
     let note: NotchNotification
+    let lang: AppLanguage
     let isHovered: Bool
     let onHover: (Bool) -> Void
     let onClick: () -> Void
@@ -974,8 +991,8 @@ private struct HistoryRow: View {
 
     private func relativeTime(_ date: Date) -> String {
         let diff = Int(Date().timeIntervalSince(date))
-        if diff < 60 { return "刚刚" }
-        if diff < 3600 { return "\(diff / 60)m 前" }
+        if diff < 60 { return L("刚刚", "Just now", lang: lang) }
+        if diff < 3600 { return lang == .en ? "\(diff / 60)m ago" : "\(diff / 60)m 前" }
         let df = DateFormatter()
         df.dateFormat = "HH:mm"
         return df.string(from: date)

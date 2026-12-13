@@ -131,6 +131,17 @@ public enum HookInstaller {
         let timeout = hook.timeout ?? 10
 
         do {
+            if kind == "opencode-plugin" {
+                let desired = opencodePluginSource(agentID: spec.id, helperPath: helperPath)
+                let existing = try? String(contentsOf: cfgURL, encoding: .utf8)
+                let changed = (existing != desired)
+                if changed {
+                    try FileManager.default.createDirectory(at: cfgURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try desired.write(to: cfgURL, atomically: true, encoding: .utf8)
+                }
+                return HookInstallResult(agentID: spec.id, agentName: spec.name, detected: detected, changed: changed, configPath: cfgURL.path,
+                                         message: changed ? "已安装 OpenCode 插件" : "已是最新")
+            }
             var root = try readJSONObject(at: cfgURL)
             let changed: Bool
             switch kind {
@@ -165,6 +176,14 @@ public enum HookInstaller {
             return HookInstallResult(agentID: spec.id, agentName: spec.name, detected: false, changed: false, configPath: cfgURL.path, message: "配置文件不存在")
         }
         do {
+            if kind == "opencode-plugin" {
+                let raw = (try? String(contentsOf: cfgURL, encoding: .utf8)) ?? ""
+                guard isOurCommand(raw, agentID: spec.id) else {
+                    return HookInstallResult(agentID: spec.id, agentName: spec.name, detected: true, changed: false, configPath: cfgURL.path, message: "未找到 NotiHeader 插件")
+                }
+                try fm.removeItem(at: cfgURL)
+                return HookInstallResult(agentID: spec.id, agentName: spec.name, detected: true, changed: true, configPath: cfgURL.path, message: "已卸载")
+            }
             var root = try readJSONObject(at: cfgURL)
             let changed: Bool
             switch kind {
@@ -294,6 +313,7 @@ public enum HookInstaller {
         case "claude-settings":    return homeDir.appendingPathComponent(".claude/settings.json")
         case "workbuddy-settings": return homeDir.appendingPathComponent(".workbuddy/settings.json")
         case "codebuddy-settings": return homeDir.appendingPathComponent(".codebuddy/settings.json")
+        case "opencode-plugin":    return homeDir.appendingPathComponent(".config/opencode/plugins/notiheader.js")
         default:                  return homeDir.appendingPathComponent(".notiheader-\(kind).json")
         }
     }
@@ -314,9 +334,192 @@ public enum HookInstaller {
             return fm.fileExists(atPath: homeDir.appendingPathComponent(".workbuddy").path)
         case "codebuddy-settings":
             return fm.fileExists(atPath: homeDir.appendingPathComponent(".codebuddy").path)
+        case "opencode-plugin":
+            return fm.fileExists(atPath: homeDir.appendingPathComponent(".config/opencode").path)
+                || fm.fileExists(atPath: homeDir.appendingPathComponent(".local/share/opencode").path)
+                || fm.fileExists(atPath: homeDir.appendingPathComponent(".opencode").path)
         default:
             return false
         }
+    }
+
+    private static func opencodePluginSource(agentID: String, helperPath: String) -> String {
+        let escapedHelper = helperPath
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        return """
+        // Managed by NotiHeader: \(marker) --agent \(agentID)
+        // Reports OpenCode session lifecycle events to NotiHeader (works standalone and inside Orca).
+        import { spawn } from "node:child_process";
+
+        const HELPER = "\(escapedHelper)";
+        const AGENT_ID = "\(agentID)";
+
+        function sendHook(eventName, payload) {
+          try {
+            const child = spawn(HELPER, ["hook", "--agent", AGENT_ID, "--event", eventName], {
+              stdio: ["pipe", "ignore", "ignore"],
+              detached: true,
+            });
+            child.on("error", () => {});
+            if (child.stdin) {
+              child.stdin.on("error", () => {});
+              child.stdin.end(JSON.stringify({ hook_event_name: eventName, ...payload }));
+            }
+            if (child.unref) child.unref();
+          } catch {}
+        }
+
+        const NotiHeaderPlugin = async (ctx) => {
+          const defaultCwd = ctx?.directory || process.cwd();
+          const childSessions = new Set();
+          const sessions = new Map();
+          const messages = new Map();
+
+          function getSession(id) {
+            if (!id) return null;
+            let st = sessions.get(id);
+            if (!st) {
+              if (sessions.size >= 64) sessions.delete(sessions.keys().next().value);
+              st = { cwd: defaultCwd, model: "", lastUser: "", lastAssistant: "", isBusy: false };
+              sessions.set(id, st);
+            }
+            return st;
+          }
+
+          return {
+            event: async ({ event }) => {
+              if (!event || typeof event.type !== "string") return;
+              const props = event.properties || {};
+
+              if (event.type === "session.created" || event.type === "session.updated") {
+                const info = props.info;
+                if (info?.id) {
+                  if (info.parentID) childSessions.add(info.id);
+                  const st = getSession(info.id);
+                  if (st && info.directory) st.cwd = info.directory;
+                }
+                return;
+              }
+
+              if (event.type === "message.updated") {
+                const info = props.info;
+                if (info?.id && info?.sessionID) {
+                  if (messages.size >= 256) messages.delete(messages.keys().next().value);
+                  messages.set(info.id, { role: info.role || "", sessionID: info.sessionID });
+                  const st = getSession(info.sessionID);
+                  if (st) {
+                    if (info.path?.cwd) st.cwd = info.path.cwd;
+                    const model = info.modelID || info.model?.modelID || "";
+                    if (model) st.model = model;
+                  }
+                }
+                return;
+              }
+
+              if (event.type === "message.part.updated") {
+                const part = props.part;
+                if (part?.type === "text" && typeof part.text === "string" && part.text.trim()) {
+                  const meta = messages.get(part.messageID);
+                  const sid = part.sessionID || meta?.sessionID;
+                  const st = getSession(sid);
+                  if (st) {
+                    const text = part.text.trim().slice(-400);
+                    if (meta?.role === "user") st.lastUser = text;
+                    else if (meta?.role === "assistant") st.lastAssistant = text;
+                  }
+                }
+                return;
+              }
+
+              const sid = props.sessionID || props.info?.id || "";
+              if (!sid || childSessions.has(sid)) return;
+              const st = getSession(sid);
+              if (!st) return;
+
+              if (event.type === "session.status") {
+                const statusType = props.status?.type || event.status?.type;
+                if (statusType === "busy" && !st.isBusy) {
+                  st.isBusy = true;
+                  st.lastAssistant = "";
+                  sendHook("SessionBusy", {
+                    session_id: sid,
+                    cwd: st.cwd,
+                    model: st.model || undefined,
+                    prompt: st.lastUser || "",
+                  });
+                } else if (statusType === "idle" && st.isBusy) {
+                  st.isBusy = false;
+                  sendHook("SessionIdle", {
+                    session_id: sid,
+                    cwd: st.cwd,
+                    model: st.model || undefined,
+                    last_assistant_message: st.lastAssistant || "",
+                  });
+                }
+                return;
+              }
+
+              if (event.type === "session.idle") {
+                if (st.isBusy) {
+                  st.isBusy = false;
+                  sendHook("SessionIdle", {
+                    session_id: sid,
+                    cwd: st.cwd,
+                    model: st.model || undefined,
+                    last_assistant_message: st.lastAssistant || "",
+                  });
+                }
+                return;
+              }
+
+              if (event.type === "session.error") {
+                const err = props.error || {};
+                const name = String(err.name || "");
+                const wasBusy = st.isBusy;
+                st.isBusy = false;
+                if (name === "MessageAbortedError" || name.toLowerCase().includes("abort")) {
+                  sendHook("SessionCancelled", { session_id: sid, cwd: st.cwd });
+                } else if (wasBusy) {
+                  const msg = err.data?.message || err.message || "执行出错";
+                  sendHook("SessionIdle", {
+                    session_id: sid,
+                    cwd: st.cwd,
+                    model: st.model || undefined,
+                    last_assistant_message: String(msg),
+                  });
+                }
+                return;
+              }
+
+              if (event.type === "permission.asked" || event.type === "permission.v2.asked") {
+                const msg = props.title || props.permission || props.action || "等待授权确认";
+                sendHook("PermissionRequest", {
+                  session_id: sid,
+                  cwd: st.cwd,
+                  model: st.model || undefined,
+                  message: String(msg),
+                });
+                return;
+              }
+
+              if (event.type === "question.asked" || event.type === "question.v2.asked") {
+                const msg = props.question || props.questions?.[0]?.question || "等待你的回答";
+                sendHook("AskUserQuestion", {
+                  session_id: sid,
+                  cwd: st.cwd,
+                  model: st.model || undefined,
+                  message: String(msg),
+                });
+              }
+            },
+          };
+        };
+
+        export default process.env.ORCA_OPENCODE_PLUGIN_API === "v1"
+          ? NotiHeaderPlugin
+          : { id: "notiheader", server: NotiHeaderPlugin };
+        """
     }
 
     private static func readJSONObject(at url: URL) throws -> [String: Any] {

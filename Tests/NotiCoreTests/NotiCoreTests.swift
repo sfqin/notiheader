@@ -891,4 +891,101 @@ struct NotiCoreTests {
         #expect(StatsPeriod.month.bucket == .month)
         #expect(StatsPeriod.all.bucket == .month)
     }
+
+    @Test("EventProcessor suppresses Orca Codex composer_predictions prompts and NO_PREDICTION replies")
+    func suppressesOrcaCodexPredictionPrompts() {
+        let promptPayload = JSONValue.object([
+            "session_id": .string("01a26fd9-279b-72e3-8b1a-6792b8f18c43"),
+            "prompt": .string("Do not call any tools and do not continue the task. Write the message the user is most likely to send you next."),
+            "cwd": .string("/Users/test/work/notiheader")
+        ])
+        let startEnv = HookEnvelope(agent: "codex", event: "UserPromptSubmit", payload: promptPayload, context: LaunchContext())
+        #expect(EventProcessor.backgroundPredictionSessionKey(for: startEnv) == "codex:01a26fd9-279b-72e3-8b1a-6792b8f18c43")
+        #expect(EventProcessor.process(startEnv) == nil)
+
+        let stopPayload = JSONValue.object([
+            "session_id": .string("01a26fd9-279b-72e3-8b1a-6792b8f18c43"),
+            "last_assistant_message": .string("NO_PREDICTION")
+        ])
+        let stopEnv = HookEnvelope(agent: "codex", event: "Stop", payload: stopPayload, context: LaunchContext())
+        #expect(EventProcessor.process(stopEnv) == nil)
+    }
+
+    @Test("OpenCode plugin install/uninstall and event processing work")
+    func openCodePluginAndEvents() throws {
+        let tmp = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp.appendingPathComponent(".config/opencode"), withIntermediateDirectories: true)
+
+        let reg = AgentRegistry(userDir: tmp.appendingPathComponent("agents", isDirectory: true))
+        let spec = try #require(reg.spec("opencode"))
+        let res = try #require(HookInstaller.install(agentID: "opencode", onlyIfDetected: true, registry: reg, homeDir: tmp, helperPath: "/Users/test/Library/Application Support/NotiHeader/bin/nh"))
+        #expect(res.detected == true)
+        #expect(res.changed == true)
+        #expect(HookInstaller.isInstalled(spec: spec, homeDir: tmp) == true)
+
+        let pluginPath = tmp.appendingPathComponent(".config/opencode/plugins/notiheader.js")
+        #expect(FileManager.default.fileExists(atPath: pluginPath.path))
+
+        // Idempotent second install
+        let res2 = try #require(HookInstaller.install(agentID: "opencode", onlyIfDetected: true, registry: reg, homeDir: tmp, helperPath: "/Users/test/Library/Application Support/NotiHeader/bin/nh"))
+        #expect(res2.changed == false)
+
+        // Event processing (busy -> working, idle -> completed)
+        let orcaCtx = LaunchContext()
+        let busyEnv = HookEnvelope(
+            agent: "opencode",
+            event: "SessionBusy",
+            payload: .object([
+                "session_id": .string("ses_123"),
+                "cwd": .string("/Users/test/work/notiheader"),
+                "model": .string("MiniMax-M4"),
+                "prompt": .string("帮我重构一下模块")
+            ]),
+            context: orcaCtx
+        )
+        let busyNote = try #require(EventProcessor.process(busyEnv, registry: reg))
+        #expect(busyNote.kind == .working)
+        #expect(busyNote.model == "MiniMax-M4")
+        #expect(busyNote.summary == "帮我重构一下模块")
+
+        let idleEnv = HookEnvelope(
+            agent: "opencode",
+            event: "SessionIdle",
+            payload: .object([
+                "session_id": .string("ses_123"),
+                "cwd": .string("/Users/test/work/notiheader"),
+                "model": .string("MiniMax-M4"),
+                "last_assistant_message": .string("重构完成，所有测试通过。")
+            ]),
+            context: orcaCtx
+        )
+        let idleNote = try #require(EventProcessor.process(idleEnv, registry: reg))
+        #expect(idleNote.kind == .completed)
+        #expect(idleNote.summary == "重构完成，所有测试通过。")
+
+        // Uninstall cleans up plugin file
+        let unres = try #require(HookInstaller.uninstall(agentID: "opencode", registry: reg, homeDir: tmp))
+        #expect(unres.changed == true)
+        #expect(!FileManager.default.fileExists(atPath: pluginPath.path))
+    }
+
+    @Test("AppLanguage persists in AppConfig and localizes period/group labels")
+    func appLanguageLocalization() throws {
+        var cfg = AppConfig()
+        #expect(cfg.language == .zh)
+        cfg.language = .en
+        let data = try JSONEncoder().encode(cfg)
+        let decoded = try JSONDecoder().decode(AppConfig.self, from: data)
+        #expect(decoded.language == .en)
+
+        #expect(StatsPeriod.day.title(lang: .en) == "Today")
+        #expect(StatsPeriod.daily.title(lang: .en) == "Daily")
+        #expect(StatsPeriod.month.title(lang: .en) == "Monthly")
+        #expect(StatsPeriod.all.title(lang: .en) == "All")
+        #expect(StatsPeriod.all.label(lang: .en) == "All Time")
+        #expect(GroupBy.agent.title(lang: .en) == "Agent")
+        #expect(GroupBy.model.title(lang: .en) == "Model")
+        #expect(GroupBy.project.title(lang: .en) == "Project")
+    }
 }

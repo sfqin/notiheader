@@ -35,9 +35,20 @@ final class MenuBarController: NSObject, NSWindowDelegate {
                 self?.rebuildMenu()
             }
             .store(in: &cancellables)
+
+        appState.$config
+            .map(\.language)
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.updateButtonTitle()
+                self?.rebuildMenu()
+            }
+            .store(in: &cancellables)
     }
 
     private func updateButtonTitle() {
+        let lang = appState.config.language
         guard let btn = statusItem.button else { return }
         if let img = NSImage(systemSymbolName: "sparkles", accessibilityDescription: "NotiHeader") {
             img.isTemplate = true
@@ -46,16 +57,25 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         }
         let total = appState.todayTotals.total
         btn.title = total > 0 ? " \(TokenFormat.compact(total))" : ""
-        btn.toolTip = "NotiHeader — 今日消耗 \(TokenFormat.compact(total)) tokens"
+        btn.toolTip = L(
+            "NotiHeader — 今日消耗 \(TokenFormat.compact(total)) tokens",
+            "NotiHeader — Today: \(TokenFormat.compact(total)) tokens",
+            lang: lang
+        )
     }
 
     private func rebuildMenu() {
+        let lang = appState.config.language
         let menu = NSMenu()
 
         // Today summary item
         let t = appState.todayTotals
         let summaryItem = NSMenuItem(
-            title: "今日消耗：\(TokenFormat.compact(t.total)) tokens（\(t.calls) 次调用）",
+            title: L(
+                "今日消耗：\(TokenFormat.compact(t.total)) tokens（\(t.calls) 次调用）",
+                "Today: \(TokenFormat.compact(t.total)) tokens (\(t.calls) calls)",
+                lang: lang
+            ),
             action: #selector(openStats),
             keyEquivalent: ""
         )
@@ -63,29 +83,29 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         menu.addItem(summaryItem)
         menu.addItem(.separator())
 
-        let statsItem = NSMenuItem(title: "Token 统计面板…", action: #selector(openStats), keyEquivalent: "s")
+        let statsItem = NSMenuItem(title: L("Token 统计面板…", "Token Dashboard…", lang: lang), action: #selector(openStats), keyEquivalent: "s")
         statsItem.target = self
         menu.addItem(statsItem)
 
-        let settingsItem = NSMenuItem(title: "设置…", action: #selector(openSettings), keyEquivalent: ",")
+        let settingsItem = NSMenuItem(title: L("设置…", "Settings…", lang: lang), action: #selector(openSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
 
         menu.addItem(.separator())
 
-        let reportItem = NSMenuItem(title: "立即上报 Token", action: #selector(triggerReport), keyEquivalent: "r")
+        let reportItem = NSMenuItem(title: L("立即上报 Token", "Sync Tokens Now", lang: lang), action: #selector(triggerReport), keyEquivalent: "r")
         reportItem.target = self
         menu.addItem(reportItem)
 
-        let installItem = NSMenuItem(title: "重新检测并安装 Hooks", action: #selector(reinstallHooks), keyEquivalent: "")
+        let installItem = NSMenuItem(title: L("重新检测并安装 Hooks", "Detect & Install Hooks", lang: lang), action: #selector(reinstallHooks), keyEquivalent: "")
         installItem.target = self
         menu.addItem(installItem)
 
         let updateTitle: String = {
             if let rel = appState.latestRelease {
-                return "检查更新…（发现 v\(rel.version)）"
+                return L("检查更新…（发现 v\(rel.version)）", "Check for Updates… (v\(rel.version) available)", lang: lang)
             }
-            return "检查更新…"
+            return L("检查更新…", "Check for Updates…", lang: lang)
         }()
         let updateItem = NSMenuItem(title: updateTitle, action: #selector(checkUpdates), keyEquivalent: "")
         updateItem.target = self
@@ -93,7 +113,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
 
         menu.addItem(.separator())
 
-        let quitItem = NSMenuItem(title: "退出 NotiHeader", action: #selector(quitApp), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: L("退出 NotiHeader", "Quit NotiHeader", lang: lang), action: #selector(quitApp), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
 
@@ -142,9 +162,11 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         let cfgVM = SettingsViewModel(appState: appState)
         statsVM = sVM
         settingsVM = cfgVM
-        w.contentViewController = NSHostingController(
+        let hosting = NSHostingController(
             rootView: MainWindowView(appState: appState, nav: mainNav, statsVM: sVM, settingsVM: cfgVM)
         )
+        hosting.sizingOptions = []
+        w.contentViewController = hosting
         w.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         mainWindow = w
@@ -171,12 +193,13 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     }
 
     @objc private func reinstallHooks() {
+        let lang = appState.config.language
         let results = appState.installDetectedHooks()
         let detected = results.filter(\.detected)
         let msg = detected.isEmpty
-            ? "未检测到 Claude Code / Codex / Antigravity 目录"
-            : detected.map { "\($0.agentName): \($0.message)" }.joined(separator: "；")
-        let env = HookEnvelope(agent: "shell", event: "hooks", kind: .info, title: "Hooks 安装", message: msg, context: LaunchContext())
+            ? L("未检测到受支持的 AI 工具目录", "No supported AI agent directories detected", lang: lang)
+            : detected.map { "\($0.agentName): \($0.message)" }.joined(separator: lang == .en ? "; " : "；")
+        let env = HookEnvelope(agent: "shell", event: "hooks", kind: .info, title: L("Hooks 安装", "Hooks Setup", lang: lang), message: msg, context: LaunchContext())
         appState.handleIncomingEvent(env)
     }
 

@@ -17,32 +17,39 @@
 
 ## 🎬 Demo
 
-> 📹 **Promo Video / GIF Placeholder**
->
-> Drag and drop a 15–30s screen recording into GitHub's README editor (GitHub hosts and plays `.mp4` inline), or place `assets/demo.gif` in the repo and uncomment below:
->
-> <!-- ![NotiHeader Demo](assets/demo.gif) -->
+<!--
+  assets/demo.mp4 is ignored by git (.gitignore) to keep the repo small.
+  When publishing on GitHub, drag assets/demo.mp4 into the GitHub README editor so GitHub hosts it
+  via https://github.com/user-attachments/assets/... and replace the <video> block below.
+-->
+
+<p align="center">
+  <video src="assets/demo.mp4" controls muted playsinline width="860">
+    Your browser does not support inline video. See <a href="assets/demo.mp4">NotiHeader Demo</a>.
+  </video>
+</p>
 
 ---
 
 ## 📊 Local Token Usage Analytics
 
-- **Automatic Local Collection**: Incrementally parses local logs from supported AI tools into SQLite (including Codex `.jsonl.zst` archives), with deduplication and delta tracking.
-- **Unified Dark Bento Dashboard**: Token analytics and settings live in one unified window with a collapsible sidebar. Closing the window hides the Dock icon while keeping the menu bar and notch overlay running.
+- **Automatic Local Collection**: Incrementally parses local logs and databases from supported AI tools into SQLite (`.jsonl`, Codex `.jsonl.zst` archives, and OpenCode SQLite WAL) with deduplication and delta tracking.
+- **Unified Dark Bento Dashboard**: Token analytics and settings live in one unified window with a collapsible sidebar and instant **Chinese / English** switching. Closing the window hides the Dock icon while keeping the menu bar and notch overlay running.
 - **Multi-Dimensional Insights**:
-  - Switch across **Day (hourly) / Week / Month / All** ranges;
-  - Group by **Agent / Model / Project** with Swift Charts trends, cache hit rate, and detailed breakdowns;
+  - Switch across **Today (hourly) / Daily / Monthly / All** ranges with interactive hover tooltips on Swift Charts bars;
+  - Group by **Agent / Model / Project** with input/output/cache hit rate and share breakdowns;
+  - **Smart Project Attribution**: Unifies unknown/temp paths and attributes Claude Code subagents, OpenCode child sessions, and linked Git worktrees back to the parent repository;
   - Menu bar displays today's live token total with automatic midnight rollups.
-- **Optional Remote Sync**: 100% local by default; configure an HTTPS endpoint in Settings to sync hourly aggregated buckets (project paths anonymized to basenames by default).
+- **Local-First with Optional Remote Sync**: 100% local by default; optionally configure an HTTPS endpoint in Settings to sync hourly aggregated buckets (project paths anonymized to basenames by default).
 
 ---
 
-## 🔔 Notch & Multi-Display Alerts
+## 🔔 Primary-Display Notch Alerts
 
-- **4-State Status**: Working (mini spinner + subtle chime), Completed (synthesized chime), Attention, and Error, with queuing (`+N`) and hover-to-pause.
-- **Hover History Tray**: Hover the top-center of any screen to inspect active working sessions and recent alerts.
-- **Multi-Display Native Support**: Fits the hardware notch on MacBooks and automatically provides an interactive top-center capsule & hover sensor on **external monitors**.
-- **Host App Icon & Click-to-Focus**: Shows the real host app icon (Orca, iTerm2, Terminal, Warp, Cursor) and jumps directly back to the originating terminal tab, desktop deep link, or sidebar conversation.
+- **Focused on Your Primary Display**: Fits the hardware notch on MacBooks (or a top-center capsule on non-notch primary screens) without cluttering external monitors.
+- **4-State Status & Custom Chimes**: Distinguishes Working (mini spinner + soft chime), Completed (synthesized chime with adjustable duration & volume), Attention, and Error, while filtering noisy auth/idle/background-prediction events.
+- **Hover History Tray**: Hover the top-center of your primary display to inspect active working sessions and the 5 most recent alerts.
+- **Host App Icon + Model Badge**: When running agents inside **Orca, Warp, iTerm2, Terminal, or Cursor**, shows the host app icon with a bottom-left model/provider badge (Gemini, Claude, Codex, OpenCode, CodeBuddy, etc.), and clicks straight back to the originating tab, deep link, or sidebar conversation.
 
 ---
 
@@ -51,12 +58,13 @@
 | AI Tool | Alerts | Local Token Tracking | Notes |
 | --- | :---: | :---: | --- |
 | **Antigravity** (Desktop / CLI / IDE / Orca) | Auto Hook ✅ | ✅ | Tracks `PreInvocation` / `Stop`, supports `~/.gemini/antigravity*` and Orca `agy-sessions` |
-| **Codex** (CLI / Desktop) | Auto Hook + Log Watch ✅ | ✅ | Tracks hooks & `rollout-*.jsonl`, incremental deltas, `.jsonl.zst` archives |
-| **Claude Code** | Auto Hook ✅ | ✅ | Tracks `UserPromptSubmit` / `Stop` / `Notification`, deduplicates by `message.id:requestId` |
+| **Codex** (CLI / Desktop / Orca) | Auto Hook + Log Watch ✅ | ✅ | Tracks hooks & `rollout-*.jsonl`, incremental deltas, `.jsonl.zst` archives, filters Orca background prediction turns |
+| **Claude Code** | Auto Hook ✅ | ✅ | Tracks `UserPromptSubmit` / `Stop` / `Notification`; attributes subagents to parent project directory |
+| **OpenCode** (CLI / Orca) | Auto Plugin ✅ | ✅ | Installs `~/.config/opencode/plugins/notiheader.js` (v1/v2 & Orca compatible); collects `~/.local/share/opencode/opencode.db` |
 | **WorkBuddy** (Desktop) | Auto Hook ✅ | ✅ | Integrates with `~/.workbuddy/settings.json`, supports `workbuddy://chat/{sessionId}` deep links |
 | **CodeBuddy CLI** (WorkBuddy CLI) | Auto Hook ✅ | ✅ | Integrates with `~/.codebuddy/settings.json`, collects `~/.codebuddy/projects/**/*.jsonl` |
 | **DoubaoWork** | Log Watch ✅ | — | Watches `trajectory.jsonl` with sidebar session jump |
-| **Qianwen** | Log Watch ✅ | Ready (`usage.jsonl`) | Watches `thread-events.jsonl` start/complete/cancel events |
+| **Qwen (Qianwen.app)** | Log Watch ✅ | ✅ | Watches `thread-events.jsonl` start/complete/cancel events and collects `usage.jsonl` |
 | **Muse** | Log Watch ✅ | — | Watches `*-transcript.json` snapshots |
 | **Grok / Gemini CLI / Any CLI** | `nh run` / JSON Plugin | `nh usage` / JSON Plugin | See [docs/ADDING_AGENT.md](docs/ADDING_AGENT.md) |
 
@@ -82,9 +90,9 @@ open dist/NotiHeader.app
 
 ```text
 Sources/
-├── NotiCore/       # UI-free core library: AgentSpec, SQLite TokenStore, Collectors, LogWatcher,
-│                   # HookInstaller, EventProcessor, LocalIPC auth, UsageReporter, UpdateChecker
-├── NotiHeader/     # macOS app: Multi-display Notch UI, Unified Bento Dashboard & Settings,
+├── NotiCore/       # UI-free core library: AgentSpec, SQLite TokenStore, Collectors (JSONL / Codex / OpenCode),
+│                   # LogWatcher, HookInstaller, EventProcessor, LocalIPC auth, UsageReporter, UpdateChecker, L10n
+├── NotiHeader/     # macOS app: Primary-screen Notch UI, Unified Bento Dashboard & Settings (ZH/EN),
 │                   # SoundPlayer, LocalHTTPServer, FocusJumper & AXSidebarNavigator
 └── nh/             # Fast CLI helper: hook / run / notify / usage / collect / stats / install / report
 ```

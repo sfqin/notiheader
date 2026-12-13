@@ -15,6 +15,7 @@ public enum CollectorFactory {
     nonisolated(unsafe) private static var builders: [String: Builder] = [
         "jsonl": { JSONLCollector(spec: $0, source: $1) },
         "codex": { CodexCollector(spec: $0, source: $1) },
+        "opencode": { OpenCodeCollector(spec: $0, source: $1) },
     ]
 
     public static func register(_ name: String, builder: @escaping Builder) { builders[name] = builder }
@@ -365,6 +366,106 @@ public struct CodexCollector: UsageCollector {
             }
         }
         return n
+    }
+}
+
+// MARK: - OpenCode collector
+//
+// OpenCode stores sessions and assistant message token usage in ~/.local/share/opencode/opencode.db
+// (SQLite with WAL). Subagent sessions carry `parent_id`, so we attribute their usage to the parent
+// session's directory when present.
+
+public struct OpenCodeCollector: UsageCollector {
+    public let spec: AgentSpec
+    public let source: UsageSourceSpec
+    public var agentID: String { spec.id }
+
+    public func collect(into store: TokenStore) -> Int {
+        var total = 0
+        for pattern in source.glob ?? [] {
+            for dbPath in FileGlob.expand(pattern) {
+                total += collectDB(at: dbPath, into: store)
+            }
+        }
+        return total
+    }
+
+    private func collectDB(at dbPath: String, into store: TokenStore) -> Int {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: dbPath) else { return 0 }
+
+        // Check combined mtime/size of main DB + WAL to skip unchanged DBs cheaply.
+        let mainAttrs = try? fm.attributesOfItem(atPath: dbPath)
+        let walAttrs = try? fm.attributesOfItem(atPath: dbPath + "-wal")
+        let mainMtime = (mainAttrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let walMtime = (walAttrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let latestMtime = max(mainMtime, walMtime)
+        let combinedSize = ((mainAttrs?[.size] as? NSNumber)?.int64Value ?? 0)
+            + ((walAttrs?[.size] as? NSNumber)?.int64Value ?? 0)
+
+        let stateKey = "opencode:\(dbPath)"
+        let prev = store.fileState(stateKey)
+        if let prev, prev.size == combinedSize, abs(prev.mtime - latestMtime) < 0.001 {
+            return 0
+        }
+        let cursorMs = prev?.offset ?? 0
+
+        let sql = """
+        SELECT m.id,
+               COALESCE(NULLIF(p.directory, ''), s.directory, ''),
+               COALESCE(json_extract(m.data, '$.modelID'), ''),
+               COALESCE(json_extract(m.data, '$.tokens.input'), 0),
+               COALESCE(json_extract(m.data, '$.tokens.output'), 0),
+               COALESCE(json_extract(m.data, '$.tokens.reasoning'), 0),
+               COALESCE(json_extract(m.data, '$.tokens.cache.read'), 0),
+               COALESCE(json_extract(m.data, '$.tokens.cache.write'), 0),
+               m.time_created,
+               m.time_updated
+        FROM message m
+        LEFT JOIN session s ON s.id = m.session_id
+        LEFT JOIN session p ON p.id = s.parent_id
+        WHERE json_extract(m.data, '$.role') = 'assistant'
+          AND m.time_updated >= ?
+        ORDER BY m.time_updated ASC
+        """
+        let rows = SQLiteReader.rows(db: dbPath, sql: sql, args: [String(cursorMs)])
+        var batch: [UsageRecord] = []
+        var maxUpdated = cursorMs
+        for r in rows where r.count >= 10 {
+            let msgID = r[0]
+            let rawDir = r[1]
+            let model = r[2]
+            let input = Int64(r[3]) ?? 0
+            let output = Int64(r[4]) ?? 0
+            let reasoning = Int64(r[5]) ?? 0
+            let cacheRead = Int64(r[6]) ?? 0
+            let cacheWrite = Int64(r[7]) ?? 0
+            let createdMs = Int64(r[8]) ?? 0
+            let updatedMs = Int64(r[9]) ?? createdMs
+            if updatedMs > maxUpdated { maxUpdated = updatedMs }
+            guard !msgID.isEmpty, (input + output + reasoning + cacheRead + cacheWrite) > 0 else { continue }
+            let ts = Date(timeIntervalSince1970: Double(createdMs > 0 ? createdMs : updatedMs) / 1000.0)
+            batch.append(UsageRecord(
+                id: "\(agentID):\(msgID)",
+                agent: agentID,
+                model: model,
+                project: ProjectName.normalize(rawDir),
+                timestamp: ts,
+                input: max(0, input),
+                output: max(0, output),
+                cacheRead: max(0, cacheRead),
+                cacheWrite: max(0, cacheWrite),
+                reasoning: max(0, reasoning)
+            ))
+        }
+        let written = batch.isEmpty ? 0 : store.upsert(batch)
+        store.setFileState(stateKey, TokenStore.FileState(
+            offset: maxUpdated,
+            size: combinedSize,
+            mtime: latestMtime,
+            ctx: nil
+        ))
+        return written
     }
 }
 

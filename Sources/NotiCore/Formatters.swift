@@ -8,12 +8,14 @@ public enum StatsPeriod: String, CaseIterable, Identifiable, Sendable {
 
     public var id: String { rawValue }
 
-    public var title: String {
+    public var title: String { title(lang: .zh) }
+
+    public func title(lang: AppLanguage) -> String {
         switch self {
-        case .day:   return "今天"
-        case .daily: return "按日"
-        case .month: return "按月"
-        case .all:   return "全部"
+        case .day:   return L("今天", "Today", lang: lang)
+        case .daily: return L("按日", "Daily", lang: lang)
+        case .month: return L("按月", "Monthly", lang: lang)
+        case .all:   return L("全部", "All", lang: lang)
         }
     }
 
@@ -52,24 +54,30 @@ public enum StatsPeriod: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    public func label(offset: Int = 0, now: Date = Date(), calendar: Calendar = .current) -> String {
+    public func label(offset: Int = 0, now: Date = Date(), calendar: Calendar = .current, lang: AppLanguage = .zh) -> String {
         let (start, _) = range(offset: offset, now: now, calendar: calendar)
         let df = DateFormatter()
-        df.locale = Locale(identifier: "zh_CN")
+        df.locale = Locale(identifier: lang == .en ? "en_US_POSIX" : "zh_CN")
         switch self {
         case .day:
-            if offset == 0 { df.dateFormat = "yyyy-MM-dd (今天)"; return df.string(from: start) }
-            if offset == -1 { df.dateFormat = "yyyy-MM-dd (昨天)"; return df.string(from: start) }
+            if offset == 0 {
+                df.dateFormat = lang == .en ? "yyyy-MM-dd ('Today')" : "yyyy-MM-dd (今天)"
+                return df.string(from: start)
+            }
+            if offset == -1 {
+                df.dateFormat = lang == .en ? "yyyy-MM-dd ('Yesterday')" : "yyyy-MM-dd (昨天)"
+                return df.string(from: start)
+            }
             df.dateFormat = "yyyy-MM-dd"
             return df.string(from: start)
         case .daily:
-            df.dateFormat = "yyyy 年 MM 月"
+            df.dateFormat = lang == .en ? "MMM yyyy" : "yyyy 年 MM 月"
             return df.string(from: start)
         case .month:
-            df.dateFormat = "yyyy 年"
+            df.dateFormat = lang == .en ? "yyyy" : "yyyy 年"
             return df.string(from: start)
         case .all:
-            return "全部历史"
+            return L("全部历史", "All Time", lang: lang)
         }
     }
 }
