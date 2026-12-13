@@ -7,6 +7,7 @@
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple)](https://www.apple.com/macos/)
 [![Swift 6.0+](https://img.shields.io/badge/Swift-6.0%2B-F05138?logo=swift&logoColor=white)](https://swift.org/)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)](#architecture)
+[![Release](https://img.shields.io/github/v/release/sfqin/notiheader?color=2B7FFF)](https://github.com/sfqin/notiheader/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 [简体中文](README.md) · [English](README.en.md)
@@ -17,16 +18,15 @@
 
 ## 🎬 Demo
 
-<!--
-  assets/demo.mp4 is ignored by git (.gitignore) to keep the repo small.
-  When publishing on GitHub, drag assets/demo.mp4 into the GitHub README editor so GitHub hosts it
-  via https://github.com/user-attachments/assets/... and replace the <video> block below.
--->
+<p align="center">
+  <a href="https://github.com/sfqin/notiheader/releases/download/v0.1.0/demo.mp4" title="Watch NotiHeader Demo Video">
+    <img src="assets/demo-poster.jpg" alt="NotiHeader Demo" width="860" />
+  </a>
+</p>
 
 <p align="center">
-  <video src="assets/demo.mp4" controls muted playsinline width="860">
-    Your browser does not support inline video. See <a href="assets/demo.mp4">NotiHeader Demo</a>.
-  </video>
+  <a href="https://github.com/sfqin/notiheader/releases/download/v0.1.0/demo.mp4">▶ Watch Full Demo Video (MP4, 59s)</a> ·
+  <a href="https://github.com/sfqin/notiheader/releases/latest">⬇ Download Latest Release</a>
 </p>
 
 ---
@@ -76,7 +76,7 @@
 - **Swift 6.0+** (Command Line Tools is sufficient)
 
 ```bash
-git clone <your-repo-url> notiheader
+git clone https://github.com/sfqin/notiheader.git notiheader
 cd notiheader
 
 swift test --enable-swift-testing

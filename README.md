@@ -7,6 +7,7 @@
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple)](https://www.apple.com/macos/)
 [![Swift 6.0+](https://img.shields.io/badge/Swift-6.0%2B-F05138?logo=swift&logoColor=white)](https://swift.org/)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)](#项目架构)
+[![Release](https://img.shields.io/github/v/release/sfqin/notiheader?color=2B7FFF)](https://github.com/sfqin/notiheader/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 [简体中文](README.md) · [English](README.en.md)
@@ -17,16 +18,15 @@
 
 ## 🎬 功能演示
 
-<!--
-  本地预览可直接播放 assets/demo.mp4（已在 .gitignore 中排除，避免 35MB 视频撑大 Git 仓库）。
-  开源推送到 GitHub 后，只需在 GitHub 网页端编辑 README，将本地 assets/demo.mp4 直接拖入编辑框，
-  GitHub 会自动上传并生成 https://github.com/user-attachments/assets/... 内联播放链接，替换下方 <video> 即可。
--->
+<p align="center">
+  <a href="https://github.com/sfqin/notiheader/releases/download/v0.1.0/demo.mp4" title="点击观看 NotiHeader 演示视频">
+    <img src="assets/demo-poster.jpg" alt="NotiHeader Demo" width="860" />
+  </a>
+</p>
 
 <p align="center">
-  <video src="assets/demo.mp4" controls muted playsinline width="860">
-    你的浏览器暂不支持内联播放，请查看 <a href="assets/demo.mp4">NotiHeader 演示视频</a>。
-  </video>
+  <a href="https://github.com/sfqin/notiheader/releases/download/v0.1.0/demo.mp4">▶ 点击观看完整演示视频（MP4, 59s）</a> ·
+  <a href="https://github.com/sfqin/notiheader/releases/latest">⬇ 下载最新版 NotiHeader.app</a>
 </p>
 
 ---
@@ -95,7 +95,7 @@
 ### 构建与运行
 
 ```bash
-git clone <your-repo-url> notiheader
+git clone https://github.com/sfqin/notiheader.git notiheader
 cd notiheader
 
 # 1. 运行单元测试

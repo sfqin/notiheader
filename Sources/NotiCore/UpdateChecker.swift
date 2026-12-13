@@ -34,6 +34,9 @@ public enum UpdateChecker {
         return "0.1.0"
     }
 
+    /// Default official GitHub repository used when neither user config nor Info.plist overrides it.
+    public static let defaultRepo = "sfqin/notiheader"
+
     /// Optional repository baked into Info.plist at build time (e.g. "owner/notiheader").
     public static var bundledRepo: String {
         (Bundle.main.infoDictionary?["NotiHeaderGitHubRepo"] as? String ?? "")
@@ -43,7 +46,8 @@ public enum UpdateChecker {
     public static func resolvedRepo(configRepo: String) -> String {
         let trimmed = configRepo.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { return trimmed }
-        return bundledRepo
+        if !bundledRepo.isEmpty { return bundledRepo }
+        return defaultRepo
     }
 
     public static func isValidRepo(_ repo: String) -> Bool {
