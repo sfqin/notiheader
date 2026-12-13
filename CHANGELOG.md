@@ -2,6 +2,12 @@
 
 All notable changes to NotiHeader will be documented in this file.
 
+## [0.1.2] - 2026-12-13
+
+### Improvements
+- Added web-redirect fallback (`https://github.com/<repo>/releases/latest`) in `UpdateChecker` when unauthenticated GitHub API requests hit 403/429 rate limits (e.g. on shared VPN exit IPs).
+- Added 1-hour periodic background update check when Auto-Check Updates is enabled, deduplicating notch notifications per release version.
+
 ## [0.1.1] - 2026-12-13
 
 ### Security & Reliability
