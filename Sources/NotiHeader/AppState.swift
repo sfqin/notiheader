@@ -26,7 +26,9 @@ final class AppState: ObservableObject {
     private var collectTimer: Timer?
     private var watchTimer: Timer?
     private var reportTimer: Timer?
+    private var updateCheckTimer: Timer?
     private var midnightTimer: Timer?
+    private var lastNotifiedUpdateVersion: String?
     private var postEventCollectWork: DispatchWorkItem?
     private var dayChangeObserver: NSObjectProtocol?
     private var appNapActivity: NSObjectProtocol?
@@ -117,6 +119,7 @@ final class AppState: ObservableObject {
         collectTimer?.invalidate()
         watchTimer?.invalidate()
         reportTimer?.invalidate()
+        updateCheckTimer?.invalidate()
         midnightTimer?.invalidate()
         if let obs = dayChangeObserver { NotificationCenter.default.removeObserver(obs) }
     }
@@ -288,7 +291,8 @@ final class AppState: ObservableObject {
                 case .updateAvailable(let rel):
                     self.latestRelease = rel
                     self.lastUpdateMessage = "发现新版本 v\(rel.version)（当前 v\(UpdateChecker.currentVersion)）"
-                    if !interactive {
+                    if !interactive && self.lastNotifiedUpdateVersion != rel.version {
+                        self.lastNotifiedUpdateVersion = rel.version
                         let env = HookEnvelope(
                             agent: "shell",
                             event: "update",
@@ -372,6 +376,15 @@ final class AppState: ObservableObject {
             let reportSec = max(60, config.reportIntervalMinutes * 60)
             reportTimer = Timer.scheduledTimer(withTimeInterval: reportSec, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.reportNow() }
+            }
+        }
+
+        // Background update check every 12 hours when auto-check is enabled.
+        updateCheckTimer?.invalidate()
+        updateCheckTimer = nil
+        if config.autoCheckUpdates && !UpdateChecker.resolvedRepo(configRepo: config.updateRepo).isEmpty {
+            updateCheckTimer = Timer.scheduledTimer(withTimeInterval: 12 * 3600, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.checkForUpdates(interactive: false) }
             }
         }
     }
