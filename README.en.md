@@ -19,13 +19,14 @@
 ## 🎬 Demo
 
 <p align="center">
-  <a href="https://github.com/sfqin/notiheader/releases/download/v0.1.0/demo.mp4" title="Watch NotiHeader Demo Video">
+  <a href="https://www.youtube.com/watch?v=AMAYuj2j1Iw" title="Watch NotiHeader Demo on YouTube">
     <img src="assets/demo-poster.jpg" alt="NotiHeader Demo" width="860" />
   </a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/sfqin/notiheader/releases/download/v0.1.0/demo.mp4">▶ Watch Full Demo Video (MP4, 59s)</a> ·
+  <a href="https://www.youtube.com/watch?v=AMAYuj2j1Iw">▶ Watch Demo on YouTube</a> ·
+  <a href="https://www.bilibili.com/video/BV1yLCUzBEne">▶ Bilibili (中文)</a> ·
   <a href="https://github.com/sfqin/notiheader/releases/latest">⬇ Download Latest Release</a>
 </p>
 
