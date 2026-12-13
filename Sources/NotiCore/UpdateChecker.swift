@@ -152,13 +152,62 @@ public enum UpdateChecker {
             if status == 404 {
                 return .failed("仓库 \(repo) 尚未发布任何 Release")
             }
-            if status == 403 {
-                return .failed("GitHub API 请求频率受限，请稍后再试")
+            if status == 403 || status == 429 {
+                // Fallback to github.com web redirect (not subject to the 60/hr unauthenticated API limit).
+                return await checkViaWebRedirect(repo: repo, currentVersion: currentVersion)
             }
             guard (200..<300).contains(status) else {
                 return .failed("检查更新失败（HTTP \(status)）")
             }
             return parseRelease(data: data, currentVersion: currentVersion)
+        } catch {
+            return .failed("网络请求失败：\(error.localizedDescription)")
+        }
+    }
+
+    /// Parses the redirected web URL `https://github.com/<owner>/<repo>/releases/tag/<tag>`
+    /// returned by `https://github.com/<owner>/<repo>/releases/latest` when API rate limits hit.
+    public static func parseRedirectRelease(finalURL: URL, currentVersion: String) -> UpdateCheckResult {
+        let path = finalURL.path
+        guard let marker = path.range(of: "/releases/tag/") else {
+            return .failed("未找到有效的 Release 版本信息")
+        }
+        let rawTag = String(path[marker.upperBound...])
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        guard !rawTag.isEmpty else {
+            return .failed("未找到有效的 Release 版本信息")
+        }
+        let cleanLatest = rawTag.hasPrefix("v") || rawTag.hasPrefix("V") ? String(rawTag.dropFirst()) : rawTag
+        let cleanCurrent = currentVersion.hasPrefix("v") || currentVersion.hasPrefix("V") ? String(currentVersion.dropFirst()) : currentVersion
+        if compareVersions(cleanLatest, cleanCurrent) != .orderedDescending {
+            return .upToDate(current: cleanCurrent, latest: cleanLatest)
+        }
+        return .updateAvailable(ReleaseInfo(
+            version: cleanLatest,
+            title: "v\(cleanLatest)",
+            notes: "",
+            pageURL: finalURL,
+            downloadURL: nil,
+            publishedAt: nil
+        ))
+    }
+
+    private static func checkViaWebRedirect(repo: String, currentVersion: String) async -> UpdateCheckResult {
+        guard let url = URL(string: "https://github.com/\(repo)/releases/latest") else {
+            return .failed("无效的检查更新地址")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "HEAD"
+        req.timeoutInterval = 15
+        req.setValue("NotiHeader/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        do {
+            let (_, resp) = try await URLSession.shared.data(for: req)
+            guard let http = resp as? HTTPURLResponse,
+                  (200..<400).contains(http.statusCode),
+                  let finalURL = http.url else {
+                return .failed("GitHub 请求频率受限，请稍后再试")
+            }
+            return parseRedirectRelease(finalURL: finalURL, currentVersion: currentVersion)
         } catch {
             return .failed("网络请求失败：\(error.localizedDescription)")
         }

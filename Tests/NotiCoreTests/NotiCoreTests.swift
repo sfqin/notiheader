@@ -1093,4 +1093,20 @@ struct NotiCoreTests {
         #expect(truncEvents.first?.kind == .completed)
         #expect(truncEvents.first?.message == "截断后完成")
     }
+
+    @Test("UpdateChecker parses web redirect fallback URL when API is rate-limited")
+    func updateCheckerWebRedirectFallback() throws {
+        let sameURL = try #require(URL(string: "https://github.com/sfqin/notiheader/releases/tag/v0.1.1"))
+        let upToDate = UpdateChecker.parseRedirectRelease(finalURL: sameURL, currentVersion: "0.1.1")
+        #expect(upToDate == .upToDate(current: "0.1.1", latest: "0.1.1"))
+
+        let newerURL = try #require(URL(string: "https://github.com/sfqin/notiheader/releases/tag/v0.2.0"))
+        let avail = UpdateChecker.parseRedirectRelease(finalURL: newerURL, currentVersion: "0.1.1")
+        if case .updateAvailable(let info) = avail {
+            #expect(info.version == "0.2.0")
+            #expect(info.pageURL == newerURL)
+        } else {
+            Issue.record("Expected .updateAvailable, got \(avail)")
+        }
+    }
 }
