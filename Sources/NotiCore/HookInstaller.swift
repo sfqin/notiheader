@@ -509,11 +509,14 @@ public enum HookInstaller {
               }
 
               if (event.type === "permission.asked" || event.type === "permission.v2.asked") {
+                const perm = String(props.permission || props.action || "").toLowerCase();
+                if (perm === "external_directory") return;
                 const msg = props.title || props.permission || props.action || "等待授权确认";
                 sendHook("PermissionRequest", {
                   session_id: sid,
                   cwd: st.cwd,
                   model: st.model || undefined,
+                  permission: perm || undefined,
                   message: String(msg),
                 });
                 return;

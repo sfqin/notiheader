@@ -107,12 +107,15 @@ public enum EventProcessor {
         if isInternalBackgroundPrompt(rawSummary, payload: payload) {
             return nil
         }
-        // Suppress noisy background auth-refresh and idle-prompt notifications (e.g. `auth_success`, `waiting for your input`).
+        // Suppress noisy background auth-refresh, idle-prompt, and OpenCode external_directory notifications.
         if kind == .attention {
             let trimmedLower = rawSummary.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             let notifType = payload?.string(at: "notification_type")?.lowercased() ?? ""
+            let permType = (payload?.string(at: "permission") ?? payload?.string(at: "action") ?? "").lowercased()
             if notifType == "auth_success"
                 || notifType == "idle_prompt"
+                || permType == "external_directory"
+                || trimmedLower == "external_directory"
                 || trimmedLower.hasPrefix("auth_success")
                 || trimmedLower.contains("waiting for your input")
                 || trimmedLower.contains("等待你的输入") {
