@@ -3,8 +3,8 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="NotiHeader"
-VERSION="${VERSION:-0.1.2}"
-BUILD_NUMBER="${BUILD_NUMBER:-3}"
+VERSION="${VERSION:-0.1.17}"
+BUILD_NUMBER="${BUILD_NUMBER:-31}"
 if [ -z "${GITHUB_REPO:-}" ]; then
   ORIGIN_URL="$(git -C "$ROOT_DIR" remote get-url origin 2>/dev/null || true)"
   if [[ "$ORIGIN_URL" =~ github\.com[:/]([^/]+/[^/.]+)(\.git)?$ ]]; then
@@ -13,17 +13,106 @@ if [ -z "${GITHUB_REPO:-}" ]; then
     GITHUB_REPO=""
   fi
 fi
-OUT_DIR="$ROOT_DIR/dist"
-APP_BUNDLE="$OUT_DIR/${APP_NAME}.app"
+# Stage outside the active app; code-signing errors cannot overwrite an installed build.
+OUT_DIR="${NOTIHEADER_OUT_DIR:-$ROOT_DIR/dist}"
+mkdir -p "$OUT_DIR"
+OUT_DIR="$(cd "$OUT_DIR" && pwd)"
+FINAL_BUNDLE="$OUT_DIR/${APP_NAME}.app"
+STAGE_DIR="$(mktemp -d "$OUT_DIR/.notiheader-stage.XXXXXX")"
+PREVIOUS_DIR=""
+cleanup_stage() {
+  # On a normal interruption between the two renames, restore the old app.
+  if [[ ! -e "$FINAL_BUNDLE" && -n "$PREVIOUS_DIR" && -d "$PREVIOUS_DIR/${APP_NAME}.app" ]]; then
+    mv "$PREVIOUS_DIR/${APP_NAME}.app" "$FINAL_BUNDLE" || true
+  fi
+  rm -rf "$STAGE_DIR"
+}
+trap cleanup_stage EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+APP_BUNDLE="$STAGE_DIR/${APP_NAME}.app"
 
+is_running_at_destination() {
+  local pid
+  for pid in $(pgrep -x NotiHeader || true); do
+    if [[ "$(ps -p "$pid" -o comm= 2>/dev/null || true)" == "$FINAL_BUNDLE/Contents/MacOS/NotiHeader" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+if is_running_at_destination; then
+  echo "NotiHeader is running from this destination. Build into a different NOTIHEADER_OUT_DIR." >&2
+  exit 2
+fi
+
+# Trusted public and single-Mac builds are opt-in and cannot be signed ad hoc.
+SPARKLE_ENABLED="${NOTIHEADER_ENABLE_SPARKLE:-0}"
+SIGN_MODE="${NOTIHEADER_SIGNING_MODE:-adhoc}"
+if [[ "$SPARKLE_ENABLED" != 0 && "$SPARKLE_ENABLED" != 1 ]]; then
+  echo "NOTIHEADER_ENABLE_SPARKLE must be 0 or 1." >&2
+  exit 2
+fi
+if [[ "$SPARKLE_ENABLED" == 1 ]]; then
+  [[ "$SIGN_MODE" == developer-id || "$SIGN_MODE" == local-sparkle ]] || { echo "Trusted updates require Developer ID Application signing or explicit local-sparkle signing." >&2; exit 2; }
+  : "${SIGN_IDENTITY:?Provide an existing Developer ID Application identity hash.}"
+  [[ "$SIGN_IDENTITY" =~ ^[a-fA-F0-9]{40}$ ]] || { echo "Use the SHA-1 identity selector from security find-identity." >&2; exit 2; }
+  if [[ "$SIGN_MODE" == local-sparkle ]]; then
+    : "${SIGN_KEYCHAIN:?Specify the dedicated NotiHeader local keychain path.}"
+    profile="$HOME/Library/Application Support/NotiHeaderLocalUpdateV2"
+    [[ "$SIGN_KEYCHAIN" == "$profile/signing.keychain-db" && -f "$SIGN_KEYCHAIN" && ! -L "$SIGN_KEYCHAIN" ]] || {
+      echo "Local mode requires its dedicated keychain file." >&2; exit 2;
+    }
+    [[ "$(/usr/bin/stat -f '%u:%Lp' "$profile")" == "$(/usr/bin/id -u):700" && ! -L "$profile" ]] || {
+      echo "Local profile must be a private directory owned by the user." >&2; exit 2;
+    }
+    pinned="$(cat "$profile/certificate.sha1")"
+    [[ "$SIGN_IDENTITY" == "$pinned" && "$pinned" =~ ^[A-F0-9]{40}$ ]] || {
+      echo "Local signing certificate differs from pinned profile." >&2; exit 2;
+    }
+    "$ROOT_DIR/scripts/prepare-local-signing.sh"
+    identities="$(/usr/bin/security find-identity -p codesigning "$SIGN_KEYCHAIN")"
+    grep -Eqi "[[:space:]]$SIGN_IDENTITY[[:space:]]" <<<"$identities" || {
+      echo "Local signing identity not present in the dedicated keychain." >&2; exit 2;
+    }
+    feed="http://localhost:18745/appcast.xml"
+    key="$(cat "$profile/sparkle-public.txt")"
+  else
+    identity_args=()
+    if [[ -n "${SIGN_KEYCHAIN:-}" ]]; then identity_args+=("$SIGN_KEYCHAIN"); fi
+    identities="$(/usr/bin/security find-identity -v -p codesigning ${identity_args[@]+"${identity_args[@]}"})"
+    grep -Eqi "[[:space:]]$SIGN_IDENTITY[[:space:]]+\"Developer ID Application:" <<<"$identities" || {
+      echo "Selected Developer ID Application identity is not available." >&2; exit 2;
+    }
+    feed="${NOTIHEADER_APPCAST_URL:?Provide an HTTPS appcast URL.}"
+    key="${NOTIHEADER_SPARKLE_PUBLIC_KEY:?Provide a Sparkle public Ed25519 key.}"
+    [[ "$feed" =~ ^https://[a-zA-Z0-9.-]+(:[0-9]+)?/[a-zA-Z0-9._/-]+$ ]] || {
+      echo "Invalid HTTPS appcast URL." >&2; exit 2;
+    }
+  fi
+  [[ "$key" =~ ^[A-Za-z0-9+/]{43}=$ ]] || { echo "Invalid public Ed25519 key format." >&2; exit 2; }
+  sparkle_args=("$STAGE_DIR/updater")
+  if [[ -n "${NOTIHEADER_SPARKLE_ARCHIVE:-}" ]]; then sparkle_args+=("$NOTIHEADER_SPARKLE_ARCHIVE"); fi
+  SPARKLE_DIR="$("$ROOT_DIR/scripts/prepare-sparkle.sh" "${sparkle_args[@]}")"
+fi
+
+BUILD_FLAGS=(-c release)
+if [[ -n "${NOTIHEADER_SCRATCH_PATH:-}" ]]; then
+  BUILD_FLAGS+=(--scratch-path "$NOTIHEADER_SCRATCH_PATH")
+fi
+if [[ -n "${NOTIHEADER_SWIFT_BUILD_SYSTEM:-}" ]]; then
+  BUILD_FLAGS+=(--build-system "$NOTIHEADER_SWIFT_BUILD_SYSTEM")
+fi
+if [[ "$SPARKLE_ENABLED" == 1 ]]; then
+  BUILD_FLAGS+=(-Xswiftc -DNOTIHEADER_SPARKLE -Xswiftc -F -Xswiftc "$SPARKLE_DIR"
+                -Xlinker -F -Xlinker "$SPARKLE_DIR" -Xlinker -rpath -Xlinker '@loader_path/../Frameworks')
+fi
 echo "==> Building release binaries (NotiHeader + nh)..."
 cd "$ROOT_DIR"
-swift build -c release
-
-BIN_DIR="$(swift build -c release --show-bin-path)"
+swift build "${BUILD_FLAGS[@]}"
+BIN_DIR="$(swift build "${BUILD_FLAGS[@]}" --show-bin-path)"
 echo "==> Binaries in: $BIN_DIR"
 
-# Update the bundle in-place so the .app directory inode stays stable for macOS LaunchServices / TCC.
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 
 cp -f "$BIN_DIR/NotiHeader" "$APP_BUNDLE/Contents/MacOS/NotiHeader"
@@ -78,101 +167,96 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-# Use a persistent local self-signed code-signing identity so the Designated Requirement binds
-# to the certificate leaf hash (identifier + cert leaf) instead of a per-build ad-hoc cdhash.
-# This prevents macOS TCC Accessibility ("设备控制和数据访问") from breaking on every rebuild.
-sign_bundle() {
-  if [ -n "${SIGN_IDENTITY:-}" ]; then
-    echo "==> Signing $APP_BUNDLE with identity: $SIGN_IDENTITY..."
-    codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
-    return
+if [[ "$SPARKLE_ENABLED" == 1 ]]; then
+  plist="$APP_BUNDLE/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Add :SUFeedURL string $feed" "$plist"
+  if [[ "$SIGN_MODE" == local-sparkle ]]; then
+    /usr/libexec/PlistBuddy -c "Add :NotiHeaderLocalUpdateSigningFingerprint string $pinned" "$plist"
   fi
-
-  if [ -z "${CI:-}" ] && command -v openssl >/dev/null 2>&1 && command -v security >/dev/null 2>&1; then
-    local SUPPORT_DIR="$HOME/Library/Application Support/NotiHeader"
-    local KC_PATH="$SUPPORT_DIR/local-signing.keychain-db"
-    local CERT_NAME="NotiHeader Local Dev"
-    local KC_SERVICE="io.notiheader.local-signing"
-    local KC_PASS=""
-    mkdir -p "$SUPPORT_DIR"
-
-    # Retrieve per-machine random keychain password from the user's login keychain.
-    KC_PASS="$(security find-generic-password -s "$KC_SERVICE" -a "$USER" -w 2>/dev/null || true)"
-
-    # If an old keychain exists without a stored login-keychain secret, recreate it with a random password.
-    if [ -f "$KC_PATH" ] && [ -z "$KC_PASS" ]; then
-      echo "==> Rotating legacy local signing keychain to a random per-machine password..."
-      rm -f "$KC_PATH"
-      # Clear stale TCC entry bound to the old certificate leaf hash so re-authorization works cleanly.
-      tccutil reset Accessibility io.notiheader.app >/dev/null 2>&1 || true
-    fi
-
-    if [ ! -f "$KC_PATH" ]; then
-      echo "==> Creating persistent local code-signing identity ($CERT_NAME)..."
-      if [ -z "$KC_PASS" ]; then
-        KC_PASS="$(openssl rand -hex 32)"
-        security add-generic-password -U -s "$KC_SERVICE" -a "$USER" -w "$KC_PASS" >/dev/null
-      fi
-      local TMP_SIGN
-      TMP_SIGN="$(umask 077 && mktemp -d)"
-      cat > "$TMP_SIGN/cert.cfg" <<'CERTCFG'
-[ req ]
-default_bits       = 2048
-distinguished_name = req_dn
-x509_extensions    = codesign_ext
-prompt             = no
-
-[ req_dn ]
-CN = NotiHeader Local Dev
-
-[ codesign_ext ]
-basicConstraints = critical, CA:false
-keyUsage = critical, digitalSignature
-extendedKeyUsage = critical, codeSigning
-CERTCFG
-      (
-        umask 077
-        openssl req -x509 -newkey rsa:2048 -nodes \
-          -keyout "$TMP_SIGN/key.pem" -out "$TMP_SIGN/cert.pem" \
-          -days 3650 -config "$TMP_SIGN/cert.cfg" 2>/dev/null
-        openssl pkcs12 -export -legacy \
-          -out "$TMP_SIGN/id.p12" -inkey "$TMP_SIGN/key.pem" -in "$TMP_SIGN/cert.pem" \
-          -passout "pass:$KC_PASS" 2>/dev/null || \
-        openssl pkcs12 -export \
-          -out "$TMP_SIGN/id.p12" -inkey "$TMP_SIGN/key.pem" -in "$TMP_SIGN/cert.pem" \
-          -passout "pass:$KC_PASS" 2>/dev/null
-      )
-      security create-keychain -p "$KC_PASS" "$KC_PATH"
-      security set-keychain-settings "$KC_PATH"
-      security unlock-keychain -p "$KC_PASS" "$KC_PATH"
-      security import "$TMP_SIGN/id.p12" -k "$KC_PATH" -P "$KC_PASS" -T /usr/bin/codesign >/dev/null
-      security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KC_PATH" >/dev/null
-      chmod 600 "$KC_PATH"
-      rm -rf "$TMP_SIGN"
-    fi
-
-    if [ -n "$KC_PASS" ] && security unlock-keychain -p "$KC_PASS" "$KC_PATH" 2>/dev/null; then
-      echo "==> Signing $APP_BUNDLE with persistent local identity ($CERT_NAME)..."
-      if codesign --force --deep --keychain "$KC_PATH" --sign "$CERT_NAME" "$APP_BUNDLE"; then
-        return
-      fi
-    fi
-  fi
-
-  echo "==> Ad-hoc signing $APP_BUNDLE..."
-  codesign --force --deep --sign - "$APP_BUNDLE"
-}
-
-sign_bundle
-
-# Refresh LaunchServices registration so System Settings sees the updated bundle & icon immediately.
-LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
-if [ -x "$LSREG" ]; then
-  "$LSREG" -f "$APP_BUNDLE" >/dev/null 2>&1 || true
+  /usr/libexec/PlistBuddy -c "Add :SUPublicEDKey string $key" "$plist"
+  for truth_key in SURequireSignedFeed SUVerifyUpdateBeforeExtraction SURequireFeedBundleIdentifier; do
+    /usr/libexec/PlistBuddy -c "Add :$truth_key bool true" "$plist"
+  done
+  for false_key in SUAllowsPackageUpdates SUAllowsKeyRotationBeforeExtraction SUEnableAutomaticChecks SUAllowsAutomaticUpdates; do
+    /usr/libexec/PlistBuddy -c "Add :$false_key bool false" "$plist"
+  done
+  mkdir -p "$APP_BUNDLE/Contents/Frameworks"
+  /usr/bin/ditto "$SPARKLE_DIR/Sparkle.framework" "$APP_BUNDLE/Contents/Frameworks/Sparkle.framework"
 fi
 
-echo ""
-echo "✅ 打包完成: $APP_BUNDLE"
-echo "   运行: open \"$APP_BUNDLE\""
-echo "   CLI:  \"$APP_BUNDLE/Contents/MacOS/nh\" --help"
-echo "   可选: ln -sf \"\$HOME/Library/Application Support/NotiHeader/bin/nh\" /usr/local/bin/nh"
+# A signing failure is fatal. Local material stays in the dedicated publisher
+# helper; never change other keychains, TCC or identity, or retry interactively.
+SIGN_MODE="${NOTIHEADER_SIGNING_MODE:-adhoc}"
+SIGN_FLAGS=(--force)
+case "$SIGN_MODE" in
+  adhoc)
+    if [[ -n "${SIGN_IDENTITY:-}" ]]; then
+      echo "Specify signing mode existing or developer-id when setting SIGN_IDENTITY." >&2
+      exit 2
+    fi
+    SIGN_IDENTITY=-
+    echo "==> Local ad-hoc build only; not a trusted release or a persistent permission identity."
+    ;;
+  existing)
+    : "${SIGN_IDENTITY:?Specify an already available signing identity.}"
+    if [[ "$SIGN_IDENTITY" == "-" ]]; then exit 2; fi
+    SIGN_FLAGS+=(--timestamp=none)
+    ;;
+  local-sparkle)
+    [[ "$SPARKLE_ENABLED" == 1 ]] || { echo "Local Sparkle mode requires NOTIHEADER_ENABLE_SPARKLE=1." >&2; exit 2; }
+    "$ROOT_DIR/scripts/prepare-local-signing.sh" --require-unlocked
+    SIGN_FLAGS+=(--timestamp=none)
+    ;;
+  developer-id)
+    : "${SIGN_IDENTITY:?Specify an already available Developer ID Application identity.}"
+    if [[ "$SIGN_IDENTITY" == "-" ]]; then exit 2; fi
+    SIGN_FLAGS+=(--options runtime --timestamp)
+    ;;
+  *)
+    echo "Unknown NOTIHEADER_SIGNING_MODE." >&2
+    exit 2
+    ;;
+esac
+if [[ -n "${SIGN_KEYCHAIN:-}" ]]; then SIGN_FLAGS+=(--keychain "$SIGN_KEYCHAIN"); fi
+if [[ "$SPARKLE_ENABLED" == 1 ]]; then
+  framework="$APP_BUNDLE/Contents/Frameworks/Sparkle.framework"
+  while IFS= read -r -d '' component; do
+    /usr/bin/codesign "${SIGN_FLAGS[@]}" --preserve-metadata=identifier,entitlements --sign "$SIGN_IDENTITY" "$component"
+  done < <(/usr/bin/find "$framework/Versions" -depth \( -type d \( -name '*.app' -o -name '*.xpc' \) -o -type f -name 'Autoupdate' \) -print0)
+  /usr/bin/codesign "${SIGN_FLAGS[@]}" --sign "$SIGN_IDENTITY" "$framework"
+fi
+if [[ "$SIGN_MODE" == local-sparkle ]]; then
+  app_req="identifier \"io.notiheader.app\" and certificate leaf = H\"$pinned\""
+  helper_req="identifier \"io.notiheader.app.nh\" and certificate leaf = H\"$pinned\""
+  /usr/bin/codesign "${SIGN_FLAGS[@]}" --sign "$SIGN_IDENTITY" --identifier io.notiheader.app.nh -r "=designated => $helper_req" "$APP_BUNDLE/Contents/MacOS/nh"
+  /usr/bin/codesign "${SIGN_FLAGS[@]}" --sign "$SIGN_IDENTITY" -r "=designated => $app_req" "$APP_BUNDLE"
+  /usr/bin/codesign --verify --strict -R="$helper_req" "$APP_BUNDLE/Contents/MacOS/nh"
+  /usr/bin/codesign --verify --strict -R="$app_req" "$APP_BUNDLE"
+else
+  /usr/bin/codesign "${SIGN_FLAGS[@]}" --sign "$SIGN_IDENTITY" --identifier io.notiheader.app.nh "$APP_BUNDLE/Contents/MacOS/nh"
+  /usr/bin/codesign "${SIGN_FLAGS[@]}" --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
+fi
+/usr/bin/codesign --verify --deep --strict "$APP_BUNDLE"
+if [[ "$SIGN_MODE" == developer-id ]]; then
+  for bin in "$APP_BUNDLE" "$APP_BUNDLE/Contents/MacOS/nh"; do
+    signature=$(/usr/bin/codesign -dv --verbose=4 "$bin" 2>&1)
+    grep -q '^Authority=Developer ID Application:' <<< "$signature"
+  done
+fi
+if is_running_at_destination; then
+  echo "NotiHeader started during the build. The installed version was not changed." >&2
+  exit 2
+fi
+if [[ -e "$FINAL_BUNDLE" ]]; then
+  PREVIOUS_DIR="$(mktemp -d "$OUT_DIR/.notiheader-backup.XXXXXX")"
+  mv "$FINAL_BUNDLE" "$PREVIOUS_DIR/${APP_NAME}.app"
+  if ! mv "$APP_BUNDLE" "$FINAL_BUNDLE"; then
+    mv "$PREVIOUS_DIR/${APP_NAME}.app" "$FINAL_BUNDLE"
+    exit 1
+  fi
+  echo "Previous bundle: $PREVIOUS_DIR/${APP_NAME}.app"
+else
+  mv "$APP_BUNDLE" "$FINAL_BUNDLE"
+fi
+echo "Built (not installed or started): $FINAL_BUNDLE"
+echo "Developer ID mode does not notarize or create a signed update."

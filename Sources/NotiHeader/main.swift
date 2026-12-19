@@ -7,9 +7,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBar: MenuBarController!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        TrustedUpdater.shared.start()
         appState = AppState()
         menuBar = MenuBarController(appState: appState)
         appState.start()
+        _ = AXSidebarNavigator.statusSnapshot()
         Log.info("NotiHeader.app started")
     }
 
@@ -21,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        TrustedUpdater.shared.stop()
         appState?.stop()
         Log.info("NotiHeader.app terminated")
     }

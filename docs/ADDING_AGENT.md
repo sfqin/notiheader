@@ -4,12 +4,12 @@ NotiHeader 的扩展分为三档，按目标工具的能力选择最简单的一
 
 ---
 
-## 第一档：零代码（适用于任何 CLI 工具，如豆包、千问、Grok、WorkBuddy）
+## 第一档：零代码（适用于通用 CLI 工具，如千问、Grok、WorkBuddy）
 
 只要是命令行工具，无需任何配置，直接用 `nh run` 包装运行即可在结束时弹出刘海提醒：
 
 ```bash
-nh run -- doubao "帮我总结这段日志"
+nh run -- qwen "帮我总结这段日志"
 nh run --agent grok -- grok "解释一下 Swift actor"
 nh run --agent qwen -- qwen
 ```
@@ -34,7 +34,7 @@ nh usage --agent grok --model grok-4 --input 1200 --output 350 --project "$PWD"
 ~/Library/Application Support/NotiHeader/agents/<your-agent>.json
 ```
 
-放入后在菜单栏「设置 → Hook 与扩展 → 重新加载插件」即可生效（若 `id` 与内置工具相同，将覆盖内置定义）。
+添加或修改 JSON 后，退出并重新打开 NotiHeader；应用启动时会读取此目录（若 `id` 与内置工具相同，将覆盖内置定义）。
 
 ### 示例：接入一个假设的 `grok-cli`
 
@@ -103,7 +103,7 @@ nh usage --agent grok --model grok-4 --input 1200 --output 350 --project "$PWD"
 | `hook.events` | 原始事件名映射到 `completed` / `attention` / `error` / `info` / `ignore` |
 | `hook.summaryFields` | 按优先级尝试提取一行摘要的 JSON 路径（支持 `a.b[0].c` 与 `a[*].text`） |
 | `hook.stdout` | 某些工具要求 hook 输出合法 JSON（例如 Antigravity 填 `"{}"`） |
-| `watch` | 无 hook 但会写入 JSONL 对话日志的桌面应用（如豆包工作），配 `glob` / `match` / `skipIfPresent` / `textPath` 即可自动监听完成提醒 |
+| `watch` | 无 hook 但有可靠 JSONL 生命周期记录的应用，可用 `glob` / `match` / `skipIfPresent` / `textPath` 声明监听。豆包工作不使用此路径，只收验真的[官方 Stop](../integrations/doubao-stop/README.md)。 |
 | `usage.fields.id` | 去重 ID 模板，可用 JSON 路径或 `{file}`、`{offset}`、`{fileStem}` |
 | `usage.fields.inputIncludesCache` | OpenAI 风格日志中 `input_tokens` 已包含缓存时设为 `true` |
 

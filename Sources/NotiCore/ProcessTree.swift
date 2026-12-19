@@ -58,6 +58,7 @@ public enum ProcessTree {
         ctx.itermSessionID = env["ITERM_SESSION_ID"]
         ctx.termSessionID = env["TERM_SESSION_ID"]
         ctx.tmuxPane = env["TMUX_PANE"]
+        if env["SSH_CONNECTION"] != nil || env["SSH_TTY"] != nil { ctx.remoteOrigin = true }
         ctx.ancestry = ancestry()
         // First ancestor with a controlling terminal.
         if isatty(STDIN_FILENO) != 0, let t = ttyname(STDIN_FILENO) {

@@ -114,9 +114,20 @@ final class NotchController: ObservableObject {
         // and inherit its rich LaunchContext (e.g. Orca / iTerm2 / Warp) if the terminal event came from LogWatcher.
         var note = note
         let clearedWorking = clearWorkingSessions(matching: note)
-        if !hasRichContext(note.context),
+        // Official Stop is already authenticated and keyed by a durable turn ID.
+        // Do not inherit unkeyed trajectory context, or merge distinct fast turns.
+        let officialDoubao = note.context.officialDoubaoStop == true
+        if !officialDoubao, !hasRichContext(note.context),
            let rich = clearedWorking.first(where: { hasRichContext($0.context) }) {
+            // Never discard stricter host or account hints when merging a watcher and a hook.
+            let original = note.context
             note.context = rich.context
+            if original.remoteOrigin == true || (original.accountScope != nil && rich.context.accountScope != nil && original.accountScope != rich.context.accountScope)
+                || (original.userScope != nil && rich.context.userScope != nil && original.userScope != rich.context.userScope)
+                || (original.spaceScope != nil && rich.context.spaceScope != nil && original.spaceScope != rich.context.spaceScope) { note.context.remoteOrigin = true }
+            note.context.accountScope = original.accountScope ?? rich.context.accountScope
+            note.context.userScope = original.userScope ?? rich.context.userScope
+            note.context.spaceScope = original.spaceScope ?? rich.context.spaceScope
             if note.projectName.isEmpty && !rich.projectName.isEmpty {
                 note.projectName = rich.projectName
                 note.projectPath = rich.projectPath
@@ -127,9 +138,9 @@ final class NotchController: ObservableObject {
         // (e.g. Codex trusted workspaces firing both hooks.json and rollout-*.jsonl).
         // Only suppress when it's a dual-channel delivery (one rich, one context-less) or identical summary,
         // so two fast distinct turns from the same session are never dropped.
-        if let sid = note.sessionID, !sid.isEmpty,
+        if !officialDoubao, let sid = note.sessionID, !sid.isEmpty,
            let dupIdx = recent.firstIndex(where: {
-               guard $0.agentID == note.agentID,
+               guard $0.context.officialDoubaoStop != true, $0.agentID == note.agentID,
                      $0.sessionID == sid,
                      $0.kind == note.kind,
                      abs(note.timestamp.timeIntervalSince($0.timestamp)) < 5.0 else { return false }
@@ -161,15 +172,16 @@ final class NotchController: ObservableObject {
             return
         }
 
-        // Coalesce repeated notifications from the same session while visible.
-        if let sid = note.sessionID, !sid.isEmpty {
-            if isVisible, current?.agentID == note.agentID, current?.sessionID == sid {
+        // Only unkeyed sources use session-level coalescing. Official turns
+        // each have a unique claim and remain distinct in the cue and history.
+        if !officialDoubao, let sid = note.sessionID, !sid.isEmpty {
+            if isVisible, current?.context.officialDoubaoStop != true, current?.agentID == note.agentID, current?.sessionID == sid {
                 collapseFrameWork?.cancel()
                 current = note
                 if !isHovering { scheduleAutoHide(delay: configProvider().displaySeconds) }
                 return
             }
-            if let idx = queue.firstIndex(where: { $0.agentID == note.agentID && $0.sessionID == sid }) {
+            if let idx = queue.firstIndex(where: { $0.context.officialDoubaoStop != true && $0.agentID == note.agentID && $0.sessionID == sid }) {
                 queue[idx] = note
                 return
             }
@@ -262,8 +274,8 @@ final class NotchController: ObservableObject {
     }
 
     private func recordInHistory(_ note: NotchNotification) {
-        if let sid = note.sessionID, !sid.isEmpty {
-            recent.removeAll { $0.agentID == note.agentID && $0.sessionID == sid }
+        if note.context.officialDoubaoStop != true, let sid = note.sessionID, !sid.isEmpty {
+            recent.removeAll { $0.context.officialDoubaoStop != true && $0.agentID == note.agentID && $0.sessionID == sid }
         }
         recent.insert(note, at: 0)
         if recent.count > Self.maxRecentCount {
@@ -815,6 +827,7 @@ private struct NotchToastCard: View {
         .background(NotchSurface(hasNotch: hasNotch, isHovered: isHovered))
         .contentShape(Rectangle())
         .onTapGesture(perform: onClick)
+        .accessibilityAction(named: Text("打开来源 / Open source")) { onClick() }
     }
 }
 
@@ -987,6 +1000,7 @@ private struct HistoryRow: View {
         .help(note.projectName.isEmpty ? "\(note.agentName)\n\(note.summary)" : "\(note.agentName) · \(note.projectName)\n\(note.summary)")
         .onHover(perform: onHover)
         .onTapGesture(perform: onClick)
+        .accessibilityAction(named: Text("打开来源 / Open source")) { onClick() }
     }
 
     private func relativeTime(_ date: Date) -> String {

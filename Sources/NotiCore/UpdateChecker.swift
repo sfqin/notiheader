@@ -31,7 +31,7 @@ public enum UpdateChecker {
         if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !v.isEmpty {
             return v
         }
-        return "0.1.2"
+        return "0.1.17"
     }
 
     /// Default official GitHub repository used when neither user config nor Info.plist overrides it.
@@ -52,6 +52,23 @@ public enum UpdateChecker {
 
     public static func isValidRepo(_ repo: String) -> Bool {
         repo.range(of: #"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"#, options: .regularExpression) != nil
+            && !repo.split(separator: "/").contains(where: { $0 == "." || $0 == ".." })
+    }
+
+    private static func releasePath(_ url: URL, expectedRepo: String?) -> [String]? {
+        guard url.scheme?.lowercased() == "https", url.host?.lowercased() == "github.com",
+              url.user == nil, url.password == nil, url.port == nil,
+              url.query == nil, url.fragment == nil else { return nil }
+        let parts = Array(url.pathComponents.dropFirst())
+        guard parts.count >= 3, parts[2] == "releases" else { return nil }
+        let candidateRepo = parts[0] + "/" + parts[1]
+        guard isValidRepo(candidateRepo),
+              expectedRepo.map({ $0.caseInsensitiveCompare(candidateRepo) == .orderedSame }) ?? true else { return nil }
+        return parts
+    }
+
+    private static func isVersionTag(_ tag: String) -> Bool {
+        tag.range(of: #"^[vV]?[0-9]+(?:\.[0-9]+){1,2}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$"#, options: .regularExpression) != nil
     }
 
     /// Compares two semantic version strings (e.g. "v0.2.0" vs "0.1.9", "1.0.0" vs "1.0.0-beta.1").
@@ -86,12 +103,14 @@ public enum UpdateChecker {
     }
 
     /// Parses a GitHub `/releases/latest` JSON payload and compares it against `currentVersion`.
-    public static func parseRelease(data: Data, currentVersion: String) -> UpdateCheckResult {
+    public static func parseRelease(data: Data, currentVersion: String, expectedRepo: String? = nil) -> UpdateCheckResult {
         guard let json = JSONValue.parse(data) else {
             return .failed("无法解析更新信息")
         }
-        guard let rawTag = json.string(at: "tag_name"), !rawTag.isEmpty,
-              let htmlStr = json.string(at: "html_url"), let pageURL = URL(string: htmlStr) else {
+        guard let rawTag = json.string(at: "tag_name"), isVersionTag(rawTag),
+              let htmlStr = json.string(at: "html_url"), let pageURL = URL(string: htmlStr),
+              let page = releasePath(pageURL, expectedRepo: expectedRepo),
+              page.count == 5, page[3] == "tag", page[4] == rawTag else {
             if let msg = json.string(at: "message"), !msg.isEmpty {
                 return .failed("GitHub API 返回：\(msg)")
             }
@@ -110,11 +129,12 @@ public enum UpdateChecker {
         var zipURL: URL?
         if case .array(let assets) = json["assets"] {
             for asset in assets {
-                guard let name = asset.string(at: "name")?.lowercased(),
-                      let dl = asset.string(at: "browser_download_url"),
-                      let url = URL(string: dl) else { continue }
-                if name.hasSuffix(".dmg") && dmgURL == nil { dmgURL = url }
-                else if name.hasSuffix(".zip") && zipURL == nil { zipURL = url }
+                guard let name = asset.string(at: "name"),
+                      let dl = asset.string(at: "browser_download_url"), let url = URL(string: dl),
+                      let path = releasePath(url, expectedRepo: page[0] + "/" + page[1]),
+                      path.count == 6, path[3] == "download", path[4] == rawTag, path[5] == name else { continue }
+                if name.lowercased().hasSuffix(".dmg") && dmgURL == nil { dmgURL = url }
+                else if name.lowercased().hasSuffix(".zip") && zipURL == nil { zipURL = url }
             }
         }
 
@@ -159,7 +179,7 @@ public enum UpdateChecker {
             guard (200..<300).contains(status) else {
                 return .failed("检查更新失败（HTTP \(status)）")
             }
-            return parseRelease(data: data, currentVersion: currentVersion)
+            return parseRelease(data: data, currentVersion: currentVersion, expectedRepo: repo)
         } catch {
             return .failed("网络请求失败：\(error.localizedDescription)")
         }
@@ -167,16 +187,12 @@ public enum UpdateChecker {
 
     /// Parses the redirected web URL `https://github.com/<owner>/<repo>/releases/tag/<tag>`
     /// returned by `https://github.com/<owner>/<repo>/releases/latest` when API rate limits hit.
-    public static func parseRedirectRelease(finalURL: URL, currentVersion: String) -> UpdateCheckResult {
-        let path = finalURL.path
-        guard let marker = path.range(of: "/releases/tag/") else {
+    public static func parseRedirectRelease(finalURL: URL, currentVersion: String, expectedRepo: String? = nil) -> UpdateCheckResult {
+        guard let path = releasePath(finalURL, expectedRepo: expectedRepo),
+              path.count == 5, path[3] == "tag", isVersionTag(path[4]) else {
             return .failed("未找到有效的 Release 版本信息")
         }
-        let rawTag = String(path[marker.upperBound...])
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
-        guard !rawTag.isEmpty else {
-            return .failed("未找到有效的 Release 版本信息")
-        }
+        let rawTag = path[4]
         let cleanLatest = rawTag.hasPrefix("v") || rawTag.hasPrefix("V") ? String(rawTag.dropFirst()) : rawTag
         let cleanCurrent = currentVersion.hasPrefix("v") || currentVersion.hasPrefix("V") ? String(currentVersion.dropFirst()) : currentVersion
         if compareVersions(cleanLatest, cleanCurrent) != .orderedDescending {
@@ -207,7 +223,7 @@ public enum UpdateChecker {
                   let finalURL = http.url else {
                 return .failed("GitHub 请求频率受限，请稍后再试")
             }
-            return parseRedirectRelease(finalURL: finalURL, currentVersion: currentVersion)
+            return parseRedirectRelease(finalURL: finalURL, currentVersion: currentVersion, expectedRepo: repo)
         } catch {
             return .failed("网络请求失败：\(error.localizedDescription)")
         }

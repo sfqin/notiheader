@@ -219,19 +219,7 @@ public enum BuiltinAgents {
         #"""
         {
           "id": "doubao", "name": "豆包工作", "icon": "bubble.left.and.bubble.right", "color": "#3C7CFF",
-          "bundleIDs": ["com.work.pc.doubao", "com.bot.pc.doubao"],
-          "commands": ["doubao"],
-          "watch": {
-            "glob": [
-              "~/Library/Application Support/DoubaoWork/Default/.doubaowork/agent_mode/workspace/.sessions/*/agents/*/system/trajectory.jsonl"
-            ],
-            "match": { "role": "assistant" },
-            "skipIfPresent": ["tool_calls"],
-            "textPath": "content",
-            "startMatch": { "role": "user" },
-            "startTextPath": "content",
-            "sessionIDPattern": "/\\.sessions/([^/]+)/"
-          }
+          "bundleIDs": ["com.work.pc.doubao", "com.bot.pc.doubao"]
         }
         """#,
         // ───────────────────────── 千问 (Qianwen.app / Qwen CLI) ─────────────────────────

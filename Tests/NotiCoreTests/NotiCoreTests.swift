@@ -79,7 +79,7 @@ struct NotiCoreTests {
         defer { try? FileManager.default.removeItem(at: tmpDir) }
 
         let store = TokenStore(url: tmpDir.appendingPathComponent("codex.sqlite"))
-        let file = tmpDir.appendingPathComponent("rollout-2026-12-10T01-00-00-11111111-2222-3333-4444-555555555555.jsonl")
+        let file = tmpDir.appendingPathComponent("rollout-2026-12-10T01-00-00-00000002-0000-3000-8000-000000000004.jsonl")
         let part1 = """
         {"timestamp":"2026-12-10T09:00:00Z","ordinal":0,"type":"session_meta","payload":{"cwd":"/Users/test/app"}}
         {"timestamp":"2026-12-10T09:00:01Z","ordinal":1,"type":"turn_context","payload":{"model":"gpt-6-luna","cwd":"/Users/test/app"}}
@@ -379,20 +379,20 @@ struct NotiCoreTests {
     @Test("EventProcessor renders sessionDeepLink for WorkBuddy and Codex")
     func sessionDeepLinkRendering() throws {
         let wbPayload = JSONValue.object([
-            "session_id": .string("95c0ed3e-76a1-453a-8b10-bce05de65370"),
+            "session_id": .string("00000002-0000-4000-8000-000000000005"),
             "message": .string("done")
         ])
         let wbEnv = HookEnvelope(agent: "workbuddy", event: "Stop", payload: wbPayload, context: LaunchContext())
         let wbNote = try #require(EventProcessor.process(wbEnv))
-        #expect(wbNote.sessionDeepLink == "workbuddy://chat/95c0ed3e-76a1-453a-8b10-bce05de65370")
+        #expect(wbNote.sessionDeepLink == "workbuddy://chat/00000002-0000-4000-8000-000000000005")
 
         let cxPayload = JSONValue.object([
-            "session_id": .string("01a22b72-4dd5-7481-a00d-c6ec6f723447"),
+            "session_id": .string("00000002-0000-7000-8000-000000000001"),
             "last_assistant_message": .string("all good")
         ])
         let cxEnv = HookEnvelope(agent: "codex", event: "Stop", payload: cxPayload, context: LaunchContext())
         let cxNote = try #require(EventProcessor.process(cxEnv))
-        #expect(cxNote.sessionDeepLink == "codex://threads/01a22b72-4dd5-7481-a00d-c6ec6f723447")
+        #expect(cxNote.sessionDeepLink == "codex://threads/00000002-0000-7000-8000-000000000001")
     }
 
     @Test("EventProcessor maps PreInvocation to working and USER_CANCELED to cancelled")
@@ -475,7 +475,7 @@ struct NotiCoreTests {
         let tmpDir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: tmpDir) }
 
-        let rollout = tmpDir.appendingPathComponent("rollout-2026-12-10T05-46-48-01a26034-e155-7b93-bb38-ac00f10b7b4c.jsonl")
+        let rollout = tmpDir.appendingPathComponent("rollout-2026-12-10T05-46-48-00000002-0000-7000-8000-000000000002.jsonl")
         try Data().write(to: rollout)
 
         var spec = try #require(AgentRegistry.shared.spec("codex"))
@@ -496,7 +496,7 @@ struct NotiCoreTests {
         let startEv = watcher.poll(registry: registry)
         #expect(startEv.count == 1)
         #expect(startEv.first?.kind == .working)
-        #expect(startEv.first?.sessionID == "01a26034-e155-7b93-bb38-ac00f10b7b4c")
+        #expect(startEv.first?.sessionID == "00000002-0000-7000-8000-000000000002")
 
         fh.write(Data("{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\",\"last_agent_message\":\"可以帮你写软件\"}}\n".utf8))
         try fh.synchronize()
@@ -504,7 +504,7 @@ struct NotiCoreTests {
         #expect(doneEv.count == 1)
         #expect(doneEv.first?.kind == .completed)
         #expect(doneEv.first?.message == "可以帮你写软件")
-        #expect(doneEv.first?.sessionID == "01a26034-e155-7b93-bb38-ac00f10b7b4c")
+        #expect(doneEv.first?.sessionID == "00000002-0000-7000-8000-000000000002")
 
         fh.write(Data("{\"type\":\"event_msg\",\"payload\":{\"type\":\"turn_aborted\"}}\n".utf8))
         try fh.close()
@@ -895,16 +895,16 @@ struct NotiCoreTests {
     @Test("EventProcessor suppresses Orca Codex composer_predictions prompts and NO_PREDICTION replies")
     func suppressesOrcaCodexPredictionPrompts() {
         let promptPayload = JSONValue.object([
-            "session_id": .string("01a26fd9-279b-72e3-8b1a-6792b8f18c43"),
+            "session_id": .string("00000002-0000-7000-8000-000000000003"),
             "prompt": .string("Do not call any tools and do not continue the task. Write the message the user is most likely to send you next."),
             "cwd": .string("/Users/test/work/notiheader")
         ])
         let startEnv = HookEnvelope(agent: "codex", event: "UserPromptSubmit", payload: promptPayload, context: LaunchContext())
-        #expect(EventProcessor.backgroundPredictionSessionKey(for: startEnv) == "codex:01a26fd9-279b-72e3-8b1a-6792b8f18c43")
+        #expect(EventProcessor.backgroundPredictionSessionKey(for: startEnv) == "codex:00000002-0000-7000-8000-000000000003")
         #expect(EventProcessor.process(startEnv) == nil)
 
         let stopPayload = JSONValue.object([
-            "session_id": .string("01a26fd9-279b-72e3-8b1a-6792b8f18c43"),
+            "session_id": .string("00000002-0000-7000-8000-000000000003"),
             "last_assistant_message": .string("NO_PREDICTION")
         ])
         let stopEnv = HookEnvelope(agent: "codex", event: "Stop", payload: stopPayload, context: LaunchContext())
@@ -1059,7 +1059,7 @@ struct NotiCoreTests {
     func logWatcherMultiEventAndTruncation() throws {
         let tmp = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: tmp) }
-        let logFile = tmp.appendingPathComponent("rollout-2026-12-13T01-00-00-11111111-2222-3333-4444-555555555555.jsonl")
+        let logFile = tmp.appendingPathComponent("rollout-2026-12-13T01-00-00-00000002-0000-3000-8000-000000000004.jsonl")
         try Data("{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n".utf8).write(to: logFile)
 
         var spec = try #require(AgentRegistry.shared.spec("codex"))

@@ -44,7 +44,7 @@ https://github.com/user-attachments/assets/aec6db07-5125-4f5f-b722-56511ac5a197
 - **Focused on Your Primary Display**: Fits the hardware notch on MacBooks (or a top-center capsule on non-notch primary screens) without cluttering external monitors.
 - **4-State Status & Custom Chimes**: Distinguishes Working (mini spinner + soft chime), Completed (synthesized chime with adjustable duration & volume), Attention, and Error, while filtering noisy auth/idle/background-prediction events.
 - **Hover History Tray**: Hover the top-center of your primary display to inspect active working sessions and the 5 most recent alerts.
-- **Host App Icon + Model Badge**: When running agents inside **Orca, Warp, iTerm2, Terminal, or Cursor**, shows the host app icon with a bottom-left model/provider badge (Gemini, Claude, Codex, OpenCode, CodeBuddy, etc.), and clicks straight back to the originating tab, deep link, or sidebar conversation.
+- **Host App Icon + Model Badge**: When running agents inside **Orca, Warp, iTerm2, Terminal, or Cursor**, shows the host app icon with a bottom-left model/provider badge (Gemini, Claude, Codex, OpenCode, CodeBuddy, etc.), and opens the source on click. Native Codex Desktop / WorkBuddy links and iTerm2 pane reveal are preferred when the local destination can be identified; otherwise activation only. The three supported sidebar targets use existing macOS per-app grants automatically. Without an applicable grant, NotiHeader only opens the source; there is no second switch or permission request. See the [routing and verification notes](docs/NATIVE-SESSION-JUMPS.md).
 
 ---
 
@@ -58,7 +58,7 @@ https://github.com/user-attachments/assets/aec6db07-5125-4f5f-b722-56511ac5a197
 | **OpenCode** (CLI / Orca) | Auto Plugin ✅ | ✅ | Installs `~/.config/opencode/plugins/notiheader.js` (v1/v2 & Orca compatible); collects `~/.local/share/opencode/opencode.db` |
 | **WorkBuddy** (Desktop) | Auto Hook ✅ | ✅ | Integrates with `~/.workbuddy/settings.json`, supports `workbuddy://chat/{sessionId}` deep links |
 | **CodeBuddy CLI** (WorkBuddy CLI) | Auto Hook ✅ | ✅ | Integrates with `~/.codebuddy/settings.json`, collects `~/.codebuddy/projects/**/*.jsonl` |
-| **DoubaoWork** | Log Watch ✅ | — | Watches `trajectory.jsonl` with sidebar session jump |
+| **DoubaoWork** | [Private official Stop plugin](integrations/doubao-stop/README.md) | — | A compatible pinned single-Mac build handles verified Stop events automatically after plugin installation. No legacy log guesses. Cancellations or whole-turn failures without a Stop do not alert. Only opening the source app has been verified. |
 | **Qwen (Qianwen.app)** | Log Watch ✅ | ✅ | Watches `thread-events.jsonl` start/complete/cancel events and collects `usage.jsonl` |
 | **Muse** | Log Watch ✅ | — | Watches `*-transcript.json` snapshots |
 | **Grok / Gemini CLI / Any CLI** | `nh run` / JSON Plugin | `nh usage` / JSON Plugin | See [docs/ADDING_AGENT.md](docs/ADDING_AGENT.md) |
@@ -67,7 +67,7 @@ https://github.com/user-attachments/assets/aec6db07-5125-4f5f-b722-56511ac5a197
 
 ## 🚀 Quick Start
 
-- **macOS 14.0+** (Apple Silicon & Intel supported from source)
+- **GitHub v0.1.17 binary: Apple silicon (arm64), macOS 14.0+.** The source has been cross-compiled for Intel, but not tested on Intel hardware. This release has no Intel or universal binary. The public build includes no private signing identity, local update feed, or installed Doubao plugin, and does not promise permission inheritance across Macs.
 - **Swift 6.0+** (Command Line Tools is sufficient)
 
 ```bash

@@ -123,6 +123,14 @@ final class LocalHTTPServer: @unchecked Sendable {
         case ("POST", "/v1/event"):
             do {
                 let env = try JSONCoding.decoder.decode(HookEnvelope.self, from: request.body)
+                if env.event == DoubaoNativeStop.event {
+                    guard let raw = env.payload?.string(at:"helper_pid"), let pid = Int32(raw),
+                          DoubaoStopOrigin.verify(pid, fingerprint:AppState.doubaoStopFingerprint) else {
+                        Log.info("DoubaoOfficialStop rejected: desktop source not verified")
+                        sendResponse(conn:conn,status:"403 Forbidden",body:"{\"error\":\"desktop origin unavailable\"}")
+                        return
+                    }
+                }
                 onEvent(env)
                 sendResponse(conn: conn, status: "200 OK", body: "{\"ok\":true}")
             } catch {

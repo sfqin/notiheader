@@ -23,14 +23,19 @@ jobs:
           CI: 'true'
           GITHUB_REPO: ${{ github.repository }}
         run: |
+          test "$(uname -m)" = arm64
           TAG="${GITHUB_REF_NAME}"
           VERSION="${TAG#v}"
           VERSION="$VERSION" ./scripts/build-app.sh
+          test "$(lipo -archs dist/NotiHeader.app/Contents/MacOS/NotiHeader)" = arm64
+          test "$(lipo -archs dist/NotiHeader.app/Contents/MacOS/nh)" = arm64
+          codesign --verify --deep --strict dist/NotiHeader.app
           cd dist
           zip -r -y "NotiHeader-${TAG}-macos-arm64.zip" NotiHeader.app
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          fail_on_unmatched_files: true
           generate_release_notes: true
           files: dist/NotiHeader-*-macos-*.zip

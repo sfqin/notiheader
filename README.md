@@ -57,7 +57,7 @@ https://github.com/user-attachments/assets/aec6db07-5125-4f5f-b722-56511ac5a197
 - **悬停历史托盘**：鼠标移至主屏顶部居中，自动展开「进行中」与「最近 5 条提醒」，支持点击跳转与一键清空。
 - **宿主图标 + 模型角标，一眼识别**：
   - 在 **Orca、Warp、iTerm2、Terminal、Cursor** 等宿主软件中运行 Agent 时，主图标显示实际使用的宿主软件，左下角叠加当前模型/工具品牌角标（Gemini / Claude / Codex / OpenCode / CodeBuddy 等）；
-  - 点击提醒直接跳回来源：**iTerm2 / Terminal.app** 切到对应标签页；**WorkBuddy / Codex** 支持 Deep Link 直达会话；**Antigravity / 千问 / 豆包工作** 支持侧边栏会话定位；其余桌面端与终端一键激活窗口。
+  - 点击提醒优先走来源的原生入口：**iTerm2** 可请求显示已有面板，**Codex 桌面 / WorkBuddy** 可请求显示已核对的本地会话，缺少依据时仅打开来源。**Antigravity / 千问** 只使用 macOS 已授予该目标的权限，无 App 内权限开关；未授权时只打开来源。豆包工作当前只完成普通打开的实机验证；Apple Terminal 等其他宿主默认普通激活。参见[原生跳转与验收边界](docs/NATIVE-SESSION-JUMPS.md)。
 
 ---
 
@@ -71,7 +71,7 @@ https://github.com/user-attachments/assets/aec6db07-5125-4f5f-b722-56511ac5a197
 | **OpenCode**（CLI / Orca） | 自动插件 ✅ | ✅ | 自动安装 `~/.config/opencode/plugins/notiheader.js`（兼容 v1/v2 与 Orca），增量采集 `~/.local/share/opencode/opencode.db` |
 | **WorkBuddy**（桌面端） | 自动 Hook ✅ | ✅ | 监听 `~/.workbuddy/settings.json`，支持 `workbuddy://chat/{sessionId}` 直达会话 |
 | **CodeBuddy CLI**（WorkBuddy CLI） | 自动 Hook ✅ | ✅ | 监听 `~/.codebuddy/settings.json`，采集 `~/.codebuddy/projects/**/*.jsonl`，点击跳回原终端/宿主 |
-| **豆包工作 (DoubaoWork)** | 日志监听 ✅ | — | 轻量监听 `trajectory.jsonl`，支持侧边栏会话定位（本地无明文 token 字段，不混入估算） |
+| **豆包工作 (DoubaoWork)** | [官方 Stop 私有插件](integrations/doubao-stop/README.md) | — | 需受支持的本机稳定签名构建。已安装个人插件后自动接收验真 Stop，不从旧轨迹猜测；未发 Stop 的取消或整轮失败不提醒。点击只确认可打开来源。 |
 | **千问 (Qianwen.app)** | 日志监听 ✅ | ✅ | 监听 `thread-events.jsonl` 的开始/完成/取消事件，采集 `usage.jsonl`，点击定位对应会话 |
 | **Muse** | 日志监听 ✅ | — | 监听 `*-transcript.json` 快照状态，点击激活 `Muse.app`（本地无 token 计数） |
 | **Grok / Gemini CLI / 任意 CLI** | `nh run` / JSON 插件 | `nh usage` / JSON 插件 | 三档扩展：零代码包装、声明式 JSON 配置或 Swift 插件（见 [docs/ADDING_AGENT.md](docs/ADDING_AGENT.md)） |
@@ -84,7 +84,7 @@ https://github.com/user-attachments/assets/aec6db07-5125-4f5f-b722-56511ac5a197
 
 ### 环境要求
 
-- **macOS 14.0+**（源码原生支持 Apple Silicon 与 Intel Mac）
+- **GitHub v0.1.17 公共安装包：Apple Silicon（arm64），macOS 14.0+**。Intel 源码已交叉编译，未在 Intel 实机运行验收；本版不提供 Intel 或通用预编译包。公开版不含专用签名、私有更新源或已安装的豆包插件，也不承诺授权跨机器继承。
 - **Swift 6.0+**（仅需系统 Command Line Tools，无需完整 Xcode）
 
 ### 构建与运行
@@ -112,7 +112,7 @@ ln -sf "$HOME/Library/Application Support/NotiHeader/bin/nh" /usr/local/bin/nh
 ### 常用 `nh` CLI 命令
 
 ```bash
-nh run -- doubao "总结今天的提交"                 # 包装任意 CLI，运行中加载、结束即提醒
+nh run -- qwen "总结今天的提交"                   # 包装受支持的 CLI，运行中加载、结束即提醒
 nh notify --agent antigravity -m "构建完成"        # 手动发一条刘海提醒
 nh stats --period day --by model                   # 终端查看今日按模型统计
 nh stats --period daily --by agent --json          # JSON 输出便于脚本二次处理
@@ -138,7 +138,7 @@ Sources/
 
 ## 🔒 权限、安全与隐私
 
-- **零必需权限**：核心提醒与 Token 统计无需任何系统权限；仅按需可选开启「自动化」（iTerm2/Terminal 切标签页）与「辅助功能」（桌面端侧边栏切会话）。
+- **零必需权限**：核心提醒与 Token 统计无需任何系统权限；原生会话链接与 iTerm2 面板定位无需 AppleScript 或「自动化」；三个受支持桌面应用仅使用系统已有的分应用授权，无需再配置或刷新；没有目标许可只普通激活，不申请整机权限。
 - **本地 IPC 鉴权**：本地服务仅绑定 `127.0.0.1`，每次安装生成 256-bit 随机令牌（`0600` 权限），校验 `X-NotiHeader-Token` 与 `Host`，拒绝浏览器跨域请求。
 - **隐私边界**：远端上报 Bearer Token 独立存放在 `0600` 文件（`.report-token`），非本机上报强制 HTTPS，默认仅上报项目目录名，绝不上传任何对话正文或代码内容。详见 [SECURITY.md](SECURITY.md)。
 
@@ -190,3 +190,5 @@ Sources/
 ## License
 
 [MIT](LICENSE)
+
+授权与版本更新：见[本机授权与可信更新](docs/MACOS-PERMISSIONS-AND-UPDATES.md)。临时本机版仅检查更新，不自动下载安装。

@@ -272,6 +272,17 @@ public final class TokenStore: @unchecked Sendable {
         else { run("DELETE FROM kv WHERE k=?", [key]) }
     }
 
+    /// First accepted turn wins atomically across restarts; inability to persist fails closed.
+    public func claimDoubaoStop(_ digest: String) -> Bool {
+        guard digest.range(of: #"^[a-f0-9]{64}$"#, options:.regularExpression) != nil else { return false }
+        return queue.sync {
+            guard let stmt = prepare("INSERT OR IGNORE INTO kv (k, v) VALUES (?, '1')") else { return false }
+            defer { sqlite3_finalize(stmt) }
+            bind(stmt,1,"doubao_official_stop:" + digest)
+            return sqlite3_step(stmt) == SQLITE_DONE && sqlite3_changes(db) == 1
+        }
+    }
+
     // MARK: - Reads
 
     private static let sumColumns = "SUM(input), SUM(output), SUM(cache_read), SUM(cache_write), SUM(reasoning), SUM(total), COUNT(*)"

@@ -126,10 +126,10 @@ notiheader/
 | Codex（CLI + 桌面端 / ChatGPT Work） | `~/.codex/hooks.json` + 日志监听（`watch` 双通道自动去重） | `UserPromptSubmit` / `task_started`（工作中）、`Stop` / `task_complete`（完成）、`turn_aborted`（取消）、`PermissionRequest` | `prompt` / `last_assistant_message` / `payload.last_agent_message` |
 | Antigravity | `~/.gemini/config/hooks.json`（具名 hook `notiheader`） | `PreInvocation`（工作中）、`Stop`（`fullyIdle=true` 完成，`USER_CANCELED` 静默清除） | `lastUserInput` / transcript 最后一条 `PLANNER_RESPONSE.content` |
 | WorkBuddy | `~/.workbuddy/settings.json` 的 `hooks` | `UserPromptSubmit`（工作中）、`Stop`、`Notification`、`PermissionRequest` | `prompt` / `message` → transcript 最后一条 assistant `content[*].text` |
-| 豆包工作 (DoubaoWork) | 日志监听（`watch` 插件字段） | `role="user"`（工作中）、不含 `tool_calls` 的 `role="assistant"`（完成） | `content` 字段文本 |
+| 豆包工作 (DoubaoWork) | 受支持的本机稳定签名构建 + 私有官方 Stop 插件 | 仅验真 Stop、按会话和轮次去重；不推断开始、取消、失败或结束 | 中性「豆包工作已结束，请查看结果」，不采集聊天内容 |
 | 千问 (Qianwen.app) | 日志监听（`watch` 插件字段） | `turn_started`（工作中）、`turn_completed`（`status=completed` 完成，取消/失败状态清除） | `payload.assistantText` |
 | Muse (Meta Endo) | 快照监听（`watch.format = "muse-transcript"`） | 新用户消息 / `isTextStreaming=true`（工作中）、助手回复完成（跳过 `presentationCarrier`）、取消状态清除 | `content` 字段文本 |
-| 其他命令行工具 | `nh run -- doubao ...` 包一层 | 启动即「工作中」→ 正常退出即「完成/错误」，Ctrl+C / SIGTERM 即静默取消 | 命令名 + 退出码 + 耗时 |
+| 其他命令行工具 | `nh run -- qwen ...` 包一层 | 启动即「工作中」→ 正常退出即「完成/错误」，Ctrl+C / SIGTERM 即静默取消 | 命令名 + 退出码 + 耗时 |
 | 任意脚本 | `nh notify --agent x --kind working\|completed --message "..."` 或直接 `curl` | 主动调用 | 传入的文字 |
 
 **hook 安装原则**：

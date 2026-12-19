@@ -19,7 +19,9 @@ final class AppState: ObservableObject {
 
     let store: TokenStore
     let registry: AgentRegistry
-    private let logWatcher = LogWatcher()
+    // Also ignore old user spec overrides for this source. A stale trajectory
+    // should never enter the production event path.
+    private let logWatcher = LogWatcher(excludingAgentIDs: [DoubaoNativeStop.agentID])
     private(set) var notch: NotchController!
     private var server: LocalHTTPServer?
 
@@ -175,8 +177,27 @@ final class AppState: ObservableObject {
 
     // MARK: - Events & Usage
 
-    func handleIncomingEvent(_ envelope: HookEnvelope) {
+    static var doubaoStopAvailable: Bool { doubaoStopFingerprint != nil }
+    nonisolated static var doubaoStopFingerprint: String? {
+        guard let pin = Bundle.main.object(forInfoDictionaryKey:"NotiHeaderLocalUpdateSigningFingerprint") as? String,
+              pin.range(of:#"^[0-9A-Fa-f]{40}$"#,options:.regularExpression) != nil else { return nil }
+        return pin
+    }
+
+    func handleIncomingEvent(_ incoming: HookEnvelope) {
         let now = Date()
+        let muted = Set(config.mutedAgents)
+        guard DoubaoNativeStop.acceptsForAlert(incoming, officialAvailable: Self.doubaoStopAvailable,
+                                              doubaoMuted: muted.contains(DoubaoNativeStop.agentID)) else { return }
+        var envelope = incoming
+        if envelope.event == DoubaoNativeStop.event {
+            // LocalHTTPServer has independently verified the official desktop origin.
+            guard let key = DoubaoNativeStop.key(for:envelope,now:now),
+                  let canonical = DoubaoNativeStop.make(session:envelope.sessionID,turn:envelope.payload?.string(at:"turn_id"),timestamp:envelope.timestamp),
+                  store.claimDoubaoStop(key) else { return }
+            envelope = canonical
+            Log.info("DoubaoOfficialStop accepted (desktop origin verified)")
+        }
         suppressedPredictionSessions = suppressedPredictionSessions.filter { $0.value > now }
 
         if let predKey = EventProcessor.backgroundPredictionSessionKey(for: envelope, registry: registry) {
@@ -184,7 +205,6 @@ final class AppState: ObservableObject {
             return
         }
 
-        let muted = Set(config.mutedAgents)
         if let note = EventProcessor.process(envelope, registry: registry, mutedAgents: muted) {
             let sessionKey = (note.sessionID?.isEmpty == false) ? "\(note.agentID):\(note.sessionID!)" : nil
             if let key = sessionKey, let expiry = suppressedPredictionSessions[key], expiry > now {
@@ -270,7 +290,20 @@ final class AppState: ObservableObject {
         }
     }
 
+    var usesTrustedUpdater: Bool { TrustedUpdater.shared.isManaged }
+
     func checkForUpdates(interactive: Bool = false, completion: (@MainActor (UpdateCheckResult) -> Void)? = nil) {
+        if usesTrustedUpdater {
+            guard interactive, !isCheckingUpdate else { return }
+            isCheckingUpdate = true
+            TrustedUpdater.shared.checkForUpdates { [weak self] message in
+                guard let self else { return }
+                self.isCheckingUpdate = false
+                self.lastUpdateMessage = message
+                if let message { completion?(.failed(message)) }
+            }
+            return
+        }
         guard !isCheckingUpdate else { return }
         let repo = UpdateChecker.resolvedRepo(configRepo: config.updateRepo)
         if repo.isEmpty {

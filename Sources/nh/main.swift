@@ -14,6 +14,7 @@ let subArgs = Array(rawArgs.dropFirst())
 
 switch subcmd {
 case "hook":      runHook(subArgs)
+case "doubao-stop": runDoubaoStop()
 case "run":       runWrapper(subArgs)
 case "notify":    runNotify(subArgs)
 case "usage":     runUsage(subArgs)
@@ -95,6 +96,17 @@ func runHook(_ args: [String]) {
         print(out)
     }
     exit(0)
+}
+
+/// Consumes only the tiny allowlisted metadata projected by the private Stop plug-in.
+func runDoubaoStop() {
+    let data = readStdinWithTimeout(seconds:0.6)
+    guard data.count <= 1024, let json = JSONValue.parse(data),
+          json.string(at:"hook_event_name") == "Stop",
+          var envelope = DoubaoNativeStop.make(session:json.string(at:"session_id"),turn:json.string(at:"turn_id")) else { exit(1) }
+    guard DoubaoStopOrigin.hasDesktopAncestor(getpid()) else { Log.info("DoubaoOfficialStop helper rejected: no verified desktop ancestor"); exit(1) }
+    envelope.payload = .object(["turn_id":.string(json.string(at:"turn_id")!),"helper_pid":.string(String(getpid()))])
+    exit(LocalClient.post(path:"/v1/event",body:envelope,timeout:2.0,retries:0) ? 0 : 1)
 }
 
 /// `nh run [--agent <id>] [--title <title>] -- <cmd> [args...]`

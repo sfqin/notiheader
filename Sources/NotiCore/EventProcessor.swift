@@ -84,6 +84,16 @@ public enum EventProcessor {
         }
         if kind == .ignore { return nil }
 
+        // Guardian runs belong to Codex's approval evaluator, not the user's turn.
+        // Keep real approvals/errors, and do not use the evaluator transcript as
+        // a fallback message for those events.
+        let guardian = spec.id == "codex"
+            && hook?.transcript.flatMap { payload?.string(at: $0.pathField) }
+                .map { isCodexGuardianTranscript(Paths.expand($0)) } == true
+        if guardian && (kind == .working || kind == .completed || kind == .cancelled) {
+            return nil
+        }
+
         // 2. Evaluate skipWhen rules (do not skip `.cancelled` so we always clear stale spinners).
         if kind != .cancelled, let rules = hook?.skipWhen, let payload {
             for r in rules where payload.value(at: r.path) == r.equals {
@@ -101,7 +111,9 @@ public enum EventProcessor {
         let projectName = shortProjectName(projectPath)
 
         // 5. Resolve one-line summary & optional model name (for host-app provider badge).
-        let (rawSummary, transcriptModel) = resolveSummaryAndModel(envelope: envelope, hook: hook, kind: kind)
+        let (rawSummary, transcriptModel) = resolveSummaryAndModel(
+            envelope: envelope, hook: guardian ? nil : hook, kind: kind
+        )
         let resolvedModel = resolveModel(envelope: envelope, transcriptModel: transcriptModel)
         // Suppress internal host-app background helper turns (e.g. Orca composer next-message prediction).
         if isInternalBackgroundPrompt(rawSummary, payload: payload) {
@@ -133,6 +145,14 @@ public enum EventProcessor {
             let encoded = sid.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sid
             return tpl.replacingOccurrences(of: "{sessionId}", with: encoded)
         }()
+        var origin = envelope.context
+        origin.officialDoubaoStop = envelope.agent == "doubao" && envelope.event == DoubaoNativeStop.event ? envelope.context.officialDoubaoStop : nil
+        // Explicit remote/foreign host and account data may only narrow, never widen eligibility.
+        let host = payload?.string(at: "host_id") ?? payload?.string(at: "hostId")
+        if let host, !["", "local", "localhost"].contains(host.lowercased()) { origin.remoteOrigin = true }
+        origin.accountScope = origin.accountScope ?? payload?.string(at: "account_id")
+        origin.userScope = origin.userScope ?? payload?.string(at: "user_id")
+        origin.spaceScope = origin.spaceScope ?? payload?.string(at: "space_id")
         return NotchNotification(
             agentID: spec.id,
             agentName: envelope.title?.isEmpty == false ? envelope.title! : spec.name,
@@ -145,13 +165,30 @@ public enum EventProcessor {
             model: resolvedModel,
             sessionID: sessionID,
             sessionDeepLink: deepLink,
-            context: envelope.context,
+            context: origin,
             bundleIDs: spec.bundleIDs ?? [],
             timestamp: envelope.timestamp
         )
     }
 
     // MARK: - Filters
+
+    /// Codex stores its approval evaluator in a separate rollout whose first
+    /// session_meta record marks the exact source. Never classify by reply text:
+    /// an ordinary Codex session can legitimately return the same JSON.
+    static func isCodexGuardianTranscript(_ path: String) -> Bool {
+        guard isAllowedTranscriptPath(path) else { return false }
+        let fd = open(path, O_RDONLY | O_NOFOLLOW)
+        guard fd >= 0 else { return false }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        // A session header can contain instructions; bound the read and parse
+        // only the first complete JSONL record, never a line of conversation.
+        guard let bytes = try? file.read(upToCount: 256 * 1024),
+              let newline = bytes.firstIndex(of: 0x0A),
+              let metadata = JSONValue.parse(Data(bytes[..<newline])),
+              metadata["type"] == .string("session_meta") else { return false }
+        return metadata.value(at: "payload.source.subagent.other") == .string("guardian")
+    }
 
     /// Detects internal host-app background helper prompts (e.g. Orca's `composer_predictions`
     /// turn: "Do not call any tools and do not continue the task. Write the message the user is most likely to send you next...")

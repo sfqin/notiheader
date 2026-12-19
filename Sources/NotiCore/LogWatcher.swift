@@ -1,6 +1,6 @@
 import Foundation
 
-/// Lightweight watcher for agents configured with `AgentSpec.watch` (e.g. DoubaoWork, Qianwen, Codex, Muse).
+/// Lightweight watcher for agents configured with `AgentSpec.watch` (e.g. Qianwen, Codex, Muse).
 /// Seeds existing file sizes/snapshots on first run so historical messages never spam notifications;
 /// emits a `HookEnvelope` whenever a newly appended line or updated snapshot matches the spec.
 public final class LogWatcher: @unchecked Sendable {
@@ -12,19 +12,22 @@ public final class LogWatcher: @unchecked Sendable {
         var isWorking: Bool
     }
 
+    private let excludedAgentIDs: Set<String>
     private var offsets: [String: UInt64] = [:]
     private var museStates: [String: MuseSnapshotState] = [:]
     private var seeded = false
     private var isPolling = false
     private let lock = NSLock()
 
-    public init() {}
+    public init(excludingAgentIDs: Set<String> = []) {
+        self.excludedAgentIDs = excludingAgentIDs
+    }
 
     /// Records current file sizes/snapshots without emitting any notifications.
     public func seed(registry: AgentRegistry = .shared) {
         lock.lock(); defer { lock.unlock() }
         for spec in registry.all {
-            guard let watch = spec.watch else { continue }
+            guard !excludedAgentIDs.contains(spec.id), let watch = spec.watch else { continue }
             for pattern in watch.glob {
                 for file in FileGlob.expand(pattern) {
                     if watch.format == "muse-transcript" {
@@ -61,7 +64,7 @@ public final class LogWatcher: @unchecked Sendable {
 
         var events: [HookEnvelope] = []
         for spec in registry.all {
-            guard let watch = spec.watch else { continue }
+            guard !excludedAgentIDs.contains(spec.id), let watch = spec.watch else { continue }
             for pattern in watch.glob {
                 for file in FileGlob.expand(pattern) {
                     if watch.format == "muse-transcript" {
@@ -78,6 +81,13 @@ public final class LogWatcher: @unchecked Sendable {
                         prev = 0
                     }
                     if sz == prev { continue }
+                    // The watcher services completion/start/cancellation only. A
+                    // Guardian rollout is not a user session; leave its records
+                    // alone and let the real PermissionRequest hook reach the UI.
+                    if spec.id == "codex", EventProcessor.isCodexGuardianTranscript(file) {
+                        offsets[file] = sz
+                        continue
+                    }
                     let (newOffset, outcomes) = readNewMatches(path: file, from: prev, fileSize: sz, watch: watch)
                     offsets[file] = newOffset
                     let sid = extractSessionID(from: file, pattern: watch.sessionIDPattern)

@@ -2,6 +2,14 @@
 
 All notable changes to NotiHeader will be documented in this file.
 
+## v0.1.17
+
+- 精简「提醒与音效」及「Hook 与扩展」，加入中英文三步精准跳转权限指引。
+- 过滤 Codex 内部评估 JSON；正常提醒和审批提示保留。
+- Codex、WorkBuddy、iTerm2 优先原生会话入口，不能可靠定位则普通打开；支持的 macOS 上自动识别已有的指定应用权限。
+- 新增独立豆包官方 Stop 模板及可选受信更新工具。公开默认包不启用依赖专用本机签名的 Stop 桥接或自动安装渠道。
+- 公开预编译为 Apple Silicon arm64，最低 macOS 14.0；Intel 仅交叉编译，未做实机验收。
+
 ## [0.1.2] - 2026-12-13
 
 ### Improvements

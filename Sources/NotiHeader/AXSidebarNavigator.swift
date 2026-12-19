@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Darwin
 import Foundation
 import NotiCore
 
@@ -7,366 +8,204 @@ import NotiCore
 /// switch to a specific sidebar conversation in Electron/Chromium desktop apps (Antigravity,
 /// Qianwen, DoubaoWork, etc.) that do not expose a session deep-link URL scheme.
 enum AXSidebarNavigator {
-    enum Outcome: String {
-        case alreadyActive
-        case switchedByAXPress
-        case switchedByClick
-        case notFound
-        case notTrusted
-    }
-
     private static let lock = NSLock()
     nonisolated(unsafe) private static var primedPIDs = Set<pid_t>()
 
-    static var isTrusted: Bool {
-        AXIsProcessTrusted()
+    typealias Target = SidebarTarget
+    enum PermissionStatus: String, Equatable {
+        case allowedNow, unavailableNow, runtimeUnavailable, notInstalled
     }
 
-    static func requestPermission() {
-        let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: kCFBooleanTrue!] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(opts)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                NSWorkspace.shared.open(url)
-            }
+    // Gate the settings entry on both OS availability and the runtime API.
+    static var usesPerTargetPermission: Bool { targetOptionKey != nil }
+
+    // The 27.2 build SDK does not declare the 27.3 public SDK key. Resolve its
+    // exported CFString on 27.3+ and fail closed if the runtime lacks it.
+    // No guessed string, wildcard/all-app key, or private TCC calls.
+    private static let targetOptionKey: String? = {
+        guard #available(macOS 27.3, *),
+              let framework = dlopen("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices", RTLD_LAZY | RTLD_LOCAL),
+              let symbol = dlsym(framework, "kAXTrustedCheckOptionTargetBundleIdentifier"),
+              let value = symbol.assumingMemoryBound(to: CFString?.self).pointee else { return nil }
+        // Keep this system framework loaded for the duration of the process.
+        return value as String
+    }()
+
+    /// No prompt-capable entrypoint and no global fallback. A missing runtime
+    /// symbol means unknown, never trusted (even if the app has legacy global AX).
+    static func allowsAccess(to target: Target) -> Bool? {
+        guard let key = targetOptionKey else { return nil }
+        let options: [String: Any] = [
+            key: target.rawValue,
+            kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: kCFBooleanFalse!
+        ]
+        return AXIsProcessTrustedWithOptions(options as CFDictionary)
+    }
+
+    static func status(for target: Target) -> PermissionStatus {
+        guard target.isInstalled else { return .notInstalled }
+        guard let allowed = allowsAccess(to: target) else { return .runtimeUnavailable }
+        return allowed ? .allowedNow : .unavailableNow
+    }
+
+    @MainActor private static var lastReported: [Target: PermissionStatus] = [:]
+
+    /// Evaluate inside the signed application, not a verifier or a helper.
+    /// Report only the three fixed identifiers/statuses, never window titles,
+    /// notification content, accounts, session IDs, or any contacted app UI.
+    @MainActor static func statusSnapshot() -> [Target: PermissionStatus] {
+        let statuses = Dictionary(uniqueKeysWithValues: Target.allCases.map { ($0, status(for: $0)) })
+        if statuses != lastReported {
+            lastReported = statuses
+            let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev"
+            let line = Target.allCases.compactMap { t in statuses[t].map { t.rawValue + "=" + $0.rawValue } }.joined(separator: " ")
+            Log.info("NotiHeader per-target snapshot build=\(build) pid=\(ProcessInfo.processInfo.processIdentifier) \(line)")
         }
+        return statuses
+    }
+
+    @MainActor
+    static func openPermissionSettings() {
+        // On the tested 27.3 system, this legacy URL resolves to System & App
+        // Protection Override. It still opens Accessibility on older systems.
+        for raw in [
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+            "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension",
+            "x-apple.systempreferences:"
+        ] {
+            if let url = URL(string: raw), NSWorkspace.shared.open(url) { return }
+        }
+        Log.info("Accessibility settings: no settings URL accepted")
     }
 
     static func revealAppInFinder() {
         NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
     }
 
-    /// Pre-enables Chromium/Electron Accessibility trees on running AI desktop apps so the
-    /// DOM tree is already hydrated when the user clicks a notch notification.
-    static func primeRunningApps(bundleIDs: [String]) {
-        guard isTrusted else { return }
-        for bid in bundleIDs {
-            for app in NSRunningApplication.runningApplications(withBundleIdentifier: bid) {
-                _ = prime(pid: app.processIdentifier)
-            }
-        }
+    private static func permits(pid: pid_t, target: Target) -> Bool {
+        NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == target.rawValue
+            && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+            && allowsAccess(to: target) == true
     }
 
-    /// Returns `true` if this PID was newly primed (meaning Chromium may need ~250ms to hydrate its AXWebArea).
+    /// Return true only for a verified app that newly enabled its Chromium AX
+    /// tree. Never prime sibling or unrelated apps as a side effect of polling.
     @discardableResult
-    static func prime(pid: pid_t) -> Bool {
+    private static func prime(pid: pid_t, target: Target) -> Bool {
+        guard permits(pid: pid, target: target) else { return false }
         let appEl = AXUIElementCreateApplication(pid)
-        AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-        AXUIElementSetAttributeValue(appEl, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        let manual = AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        let enhanced = AXUIElementSetAttributeValue(appEl, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        guard manual == .success || enhanced == .success else { return false }
         lock.lock()
         let inserted = primedPIDs.insert(pid).inserted
         lock.unlock()
         return inserted
     }
 
-    /// Checks whether the app's focused window is already displaying `title` (never clicks).
-    static func isAlreadyViewing(pid: pid_t, title: String) -> Bool {
-        guard isTrusted else { return false }
-        let target = normalize(title)
-        guard !target.isEmpty else { return false }
-
-        prime(pid: pid)
-        let appEl = AXUIElementCreateApplication(pid)
-        guard let window = focusedOrMainWindow(of: appEl) else { return false }
-
-        if let winTitle = stringAttr(window, kAXTitleAttribute), matches(winTitle, target: target) {
-            return true
-        }
-        let winFrame = frame(of: window)
-        var foundActive = false
-        traverseSidebarAndHeader(root: window, winFrame: winFrame, maxNodes: 4000, maxDepth: 50) { el, _, _ in
-            let text = elementText(el)
-            guard !text.isEmpty, matches(text, target: target) else { return true }
-            if let wf = winFrame, let ef = frame(of: el),
-               ef.minX > wf.minX + wf.width * 0.20 && ef.minY < wf.minY + 150 {
-                foundActive = true
-                return false
-            }
-            if isSelectedOrCurrent(el) {
-                foundActive = true
-                return false
-            }
-            return true
-        }
-        return foundActive
+    private static let routeQueue = DispatchQueue(label:"io.notiheader.axroute",qos:.userInitiated)
+    nonisolated(unsafe) private static var newestClick = UUID()
+    static func beginClick() -> UUID {
+        let token = UUID()
+        lock.lock(); newestClick = token; lock.unlock()
+        return token
     }
-
-    /// Attempts to switch to `title` in the sidebar; automatically retries once after 300ms if
-    /// Chromium's `AXWebArea` was just enabled and is still hydrating.
-    static func focusSessionWithRetry(pid: pid_t, title: String, label: String) {
-        guard isTrusted else {
-            Log.info("FocusJumper: \(label) sidebar switch for '\(title)' -> notTrusted")
+    static func current(_ token: UUID) -> Bool {
+        lock.lock(); defer { lock.unlock() }; return token == newestClick
+    }
+    static func focusSessionWithRetry(pid: pid_t, target: Target, title: String, project: String?, sessionID: String, token: UUID) {
+        guard current(token) else { return }
+        routeQueue.async {
+            run(pid:pid,target:target,title:title,project:project,id:sessionID.lowercased(),token:token,pass:0)
+        }
+    }
+    private static func run(pid: pid_t, target: Target, title: String, project: String?, id: String, token: UUID, pass: Int) {
+        guard current(token) else { return }
+        func trace(_ text: String) {
+            Log.info("SidebarRoute target=\(target.agentID) click=\(token.uuidString.prefix(8)) \(text)")
+        }
+        func retry(_ reason: String) {
+            trace("stage=inspect pass=\(pass+1) result=\(reason)")
+            if pass < 2 {
+                routeQueue.asyncAfter(deadline:.now()+0.35) {
+                    run(pid:pid,target:target,title:title,project:project,id:id,token:token,pass:pass+1)
+                }
+            }
+        }
+        guard permits(pid:pid,target:target) else { retry("notFrontOrNotPermitted"); return }
+        let officialDoubao = target == .doubao && title.isEmpty
+        // No enhancement setters or repeated retries after the OS refuses an
+        // AX request for a renderer node on the officially keyed route.
+        if !officialDoubao && pass == 0 && prime(pid:pid,target:target) { retry("treePrimed"); return }
+        var denied = false
+        guard let before = currentDocument(pid,target:target,
+                  onAPIDisabled:officialDoubao ? { denied = true } : nil) else {
+            if denied { trace("stage=inspect result=apiDisabled_sourceOnly") }
+            else { retry("noUniqueDocument") }
             return
         }
-        let newlyPrimed = prime(pid: pid)
-        if newlyPrimed {
-            // Give Electron/Chromium 300ms to build its AXWebArea tree on first priming.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
-                let r = focusSessionOnce(pid: pid, title: title, label: label)
-                if r == .notFound {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        _ = focusSessionOnce(pid: pid, title: title, label: label + " (retry)")
-                    }
-                }
+        guard SidebarEvidence.hasExpectedProject(target,document:before.url,expected:project) else {
+            trace("stage=scope result=differentOrUnknownProject"); return
+        }
+        if SidebarEvidence.currentID(target, document:before.url) == id {
+            trace("stage=landing result=alreadyAtExactDocument"); return
+        }
+        let scan = exactRows(before,target:target,title:title,project:project,id:id)
+        trace("stage=row role=\(target == .qianwen ? "button" : "link") nodes=\(scan.nodes) controls=\(scan.roles) matches=\(scan.matches) actionable=\(scan.row == nil ? 0 : 1) complete=\(scan.complete)")
+        guard scan.complete, scan.matches == 1, let row = scan.row else {
+            if scan.matches < 2 && (!scan.complete || scan.matches == 0) { retry("noUniqueRow") }
+            return
+        }
+        guard current(token), permits(pid:pid,target:target), let still = currentDocument(pid,target:target),
+              CFEqual(still.element,before.element), still.url == before.url else { trace("stage=action result=scopeChanged"); return }
+        let err = AXUIElementPerformAction(row,kAXPressAction as CFString)
+        trace("stage=action result=\(err.rawValue)")
+        guard err == .success else { return }
+        verifyLanding(pid:pid,target:target,project:project,id:id,token:token,final:false)
+    }
+    private static func verifyLanding(pid: pid_t, target: Target, project: String?, id: String, token: UUID, final: Bool) {
+        routeQueue.asyncAfter(deadline:.now() + (final ? 0.85 : 0.30)) {
+            guard current(token), permits(pid:pid,target:target) else {
+                Log.info("SidebarRoute target=\(target.agentID) click=\(token.uuidString.prefix(8)) stage=landing result=scopeChanged"); return
             }
-        } else {
-            let r = focusSessionOnce(pid: pid, title: title, label: label)
-            if r == .notFound {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
-                    _ = focusSessionOnce(pid: pid, title: title, label: label + " (retry)")
-                }
+            let active = currentDocument(pid,target:target).flatMap { doc -> String? in
+                guard SidebarEvidence.hasExpectedProject(target,document:doc.url,expected:project) else { return nil }
+                return SidebarEvidence.currentID(target,document:doc.url)
             }
+            // Only the real verified document route proves a destination, never
+            // mere focus, selected ancestry or delivery of a press.
+            if active != id && !final { verifyLanding(pid:pid,target:target,project:project,id:id,token:token,final:true); return }
+            let result = active == id ? "exactDocument" : (active == nil ? "unknownDocument" : "differentDocument")
+            Log.info("SidebarRoute target=\(target.agentID) click=\(token.uuidString.prefix(8)) stage=landing result=\(result)")
         }
     }
 
-    @discardableResult
-    static func focusSessionOnce(pid: pid_t, title: String, label: String) -> Outcome {
-        guard isTrusted else { return .notTrusted }
-        let target = normalize(title)
-        guard !target.isEmpty else { return .notFound }
+    // MARK: - AX helpers
 
-        let appEl = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(appEl, 0.5)
-        prime(pid: pid)
-        guard let window = focusedOrMainWindow(of: appEl) else {
-            Log.info("FocusJumper: \(label) '\(title)' -> notFound (no window)")
-            return .notFound
-        }
-        AXUIElementSetMessagingTimeout(window, 0.5)
-        let winFrame = frame(of: window)
-
-        var alreadyOpen = false
-        var bestSidebarCandidate: (el: AXUIElement, text: String)?
-        var fallbackCandidate: (el: AXUIElement, text: String)?
-        var webAreas = 0
-        var visited = 0
-        var pruned = 0
-
-        traverseSidebarAndHeader(root: window, winFrame: winFrame, maxNodes: 8000, maxDepth: 55) { el, v, p in
-            visited = v; pruned = p
-            let role = stringAttr(el, kAXRoleAttribute) ?? ""
-            if role == "AXWebArea" { webAreas += 1 }
-
-            let text = elementText(el)
-            guard !text.isEmpty, matches(text, target: target) else { return true }
-
-            let ef = frame(of: el)
-            let isInSidebar: Bool = {
-                guard let wf = winFrame, let ef else { return false }
-                return ef.minX < wf.minX + wf.width * 0.42 && ef.width < wf.width * 0.55
-            }()
-            let isInMainHeader: Bool = {
-                guard let wf = winFrame, let ef else { return false }
-                return ef.minX > wf.minX + wf.width * 0.22 && ef.minY < wf.minY + 140
-            }()
-
-            if isInMainHeader {
-                alreadyOpen = true
-                return false
-            }
-
-            if isInSidebar {
-                if isSelectedOrCurrent(el) {
-                    alreadyOpen = true
-                    return false
-                }
-                if bestSidebarCandidate == nil {
-                    bestSidebarCandidate = (el, text)
-                }
-            } else if fallbackCandidate == nil {
-                fallbackCandidate = (el, text)
-            }
-            return true
-        }
-
-        if alreadyOpen {
-            Log.info("FocusJumper: \(label) '\(title)' -> alreadyActive (visited=\(visited), pruned=\(pruned), webAreas=\(webAreas))")
-            return .alreadyActive
-        }
-
-        guard let picked = bestSidebarCandidate ?? fallbackCandidate else {
-            Log.info("FocusJumper: \(label) '\(title)' -> notFound (visited=\(visited), pruned=\(pruned), webAreas=\(webAreas))")
-            return .notFound
-        }
-
-        // 1. Try native AXPress on nearest pressable ancestor.
-        if let clickable = nearestClickable(from: picked.el) {
-            if isSelectedOrCurrent(clickable) {
-                Log.info("FocusJumper: \(label) '\(title)' -> alreadyActive (clickable selected)")
-                return .alreadyActive
-            }
-            if AXUIElementPerformAction(clickable, kAXPressAction as CFString) == .success {
-                Log.info("FocusJumper: \(label) '\(title)' -> switchedByAXPress (matched='\(picked.text.prefix(40))', visited=\(visited))")
-                return .switchedByAXPress
-            }
-        }
-
-        // 2. Fallback for React `<div onClick>` elements without AXPress: synthetic CGEvent click at element center.
-        //    Only allow synthetic mouse clicks for verified sidebar candidates to avoid clicking random UI controls.
-        if let sidebarPicked = bestSidebarCandidate,
-           let rect = clickableFrame(from: sidebarPicked.el), rect.width > 4, rect.height > 4 {
-            let center = CGPoint(x: rect.midX, y: rect.midY)
-            if postClick(at: center) {
-                Log.info("FocusJumper: \(label) '\(title)' -> switchedByClick at (\(Int(center.x)),\(Int(center.y))) (matched='\(sidebarPicked.text.prefix(40))', visited=\(visited))")
-                return .switchedByClick
-            }
-        }
-
-        Log.info("FocusJumper: \(label) '\(title)' -> notFound (matched='\(picked.text.prefix(40))' but not clickable)")
-        return .notFound
-    }
-
-    // MARK: - Spatial-pruned traversal
-
-    /// Traverses the window AX tree while skipping large subtrees located strictly inside the
-    /// lower-right main chat transcript area (so thousands of chat message nodes don't drown out the sidebar).
-    private static func traverseSidebarAndHeader(
-        root: AXUIElement,
-        winFrame: CGRect?,
-        maxNodes: Int,
-        maxDepth: Int,
-        visit: (AXUIElement, Int, Int) -> Bool
-    ) {
-        var queue: [(AXUIElement, Int)] = [(root, 0)]
-        var idx = 0
-        var visited = 0
-        var pruned = 0
-
-        while idx < queue.count && visited < maxNodes {
-            let (el, depth) = queue[idx]
-            idx += 1
-
-            // Prune containers completely outside the left sidebar AND below the top header.
-            if depth >= 3, let wf = winFrame, let ef = frame(of: el), ef.width > 10, ef.height > 10 {
-                let strictlyRightOfSidebar = ef.minX > wf.minX + wf.width * 0.45
-                let strictlyBelowHeader = ef.minY > wf.minY + 150
-                if strictlyRightOfSidebar && strictlyBelowHeader {
-                    pruned += 1
-                    continue
-                }
-            }
-
-            visited += 1
-            if !visit(el, visited, pruned) { return }
-            if depth >= maxDepth { continue }
-
-            var childrenRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &childrenRef) == .success,
-               let children = childrenRef as? [AXUIElement] {
-                for child in children {
-                    queue.append((child, depth + 1))
-                }
-            }
-        }
-    }
-
-    // MARK: - Click & AX helpers
-
-    private static func postClick(at point: CGPoint) -> Bool {
-        let prevPos = CGEvent(source: nil)?.location
-        guard let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left),
-              let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left) else {
-            return false
-        }
-        down.post(tap: .cghidEventTap)
-        up.post(tap: .cghidEventTap)
-        // Restore user's cursor position so the pointer doesn't jump away from the notch.
-        if let prevPos,
-           let moveBack = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: prevPos, mouseButton: .left) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                moveBack.post(tap: .cghidEventTap)
-            }
-        }
-        return true
-    }
-
-    private static func focusedOrMainWindow(of appEl: AXUIElement) -> AXUIElement? {
+    static func focusedOrMainWindow(of appEl: AXUIElement) -> AXUIElement? {
         for attr in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
             var ref: CFTypeRef?
             if AXUIElementCopyAttributeValue(appEl, attr as CFString, &ref) == .success, let ref {
                 return (ref as! AXUIElement)
             }
         }
-        var winsRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(appEl, kAXWindowsAttribute as CFString, &winsRef) == .success,
-           let wins = winsRef as? [AXUIElement], let first = wins.first {
-            return first
-        }
         return nil
     }
 
-    private static func nearestClickable(from element: AXUIElement) -> AXUIElement? {
-        var cur: AXUIElement? = element
-        for _ in 0..<6 {
-            guard let el = cur else { break }
-            if supportsPress(el) {
-                let role = stringAttr(el, kAXRoleAttribute) ?? ""
-                if role != (kAXStaticTextRole as String) { return el }
-                if let parent = parentOf(el), supportsPress(parent) { return parent }
-                return el
-            }
-            cur = parentOf(el)
-        }
-        return supportsPress(element) ? element : nil
-    }
-
-    private static func clickableFrame(from element: AXUIElement) -> CGRect? {
-        var cur: AXUIElement? = element
-        for _ in 0..<4 {
-            guard let el = cur else { break }
-            if let r = frame(of: el), r.width > 4, r.height > 4 { return r }
-            cur = parentOf(el)
-        }
-        return nil
-    }
-
-    private static func supportsPress(_ el: AXUIElement) -> Bool {
+    static func supportsPress(_ el: AXUIElement) -> Bool {
         var actionsRef: CFArray?
         guard AXUIElementCopyActionNames(el, &actionsRef) == .success,
               let actions = actionsRef as? [String] else { return false }
         return actions.contains(kAXPressAction as String)
     }
 
-    private static func parentOf(_ el: AXUIElement) -> AXUIElement? {
-        var ref: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(el, kAXParentAttribute as CFString, &ref) == .success,
-              let ref else { return nil }
-        return (ref as! AXUIElement)
-    }
-
-    private static func isSelectedOrCurrent(_ el: AXUIElement) -> Bool {
-        var cur: AXUIElement? = el
-        for _ in 0..<4 {
-            guard let node = cur else { break }
-            var selRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(node, kAXSelectedAttribute as CFString, &selRef) == .success,
-               let b = selRef as? Bool, b {
-                return true
-            }
-            if let ariaCurrent = stringAttr(node, "AXARIACurrent"), !ariaCurrent.isEmpty, ariaCurrent != "false" {
-                return true
-            }
-            cur = parentOf(node)
-        }
-        return false
-    }
-
-    private static func elementText(_ el: AXUIElement) -> String {
-        for attr in [kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute, kAXHelpAttribute] {
-            if let s = stringAttr(el, attr), !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return s
-            }
-        }
-        return ""
-    }
-
-    private static func stringAttr(_ el: AXUIElement, _ attr: String) -> String? {
+    static func stringAttr(_ el: AXUIElement, _ attr: String) -> String? {
         var ref: CFTypeRef?
         guard AXUIElementCopyAttributeValue(el, attr as CFString, &ref) == .success else { return nil }
         return ref as? String
     }
 
-    private static func frame(of el: AXUIElement) -> CGRect? {
+    static func frame(of el: AXUIElement) -> CGRect? {
         var posRef: CFTypeRef?
         var sizeRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(el, kAXPositionAttribute as CFString, &posRef) == .success,
@@ -379,19 +218,15 @@ enum AXSidebarNavigator {
         return CGRect(origin: pt, size: sz)
     }
 
-    private static func normalize(_ s: String) -> String {
-        s.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-            .lowercased()
-    }
+}
 
-    private static func matches(_ candidate: String, target: String) -> Bool {
-        let c = normalize(candidate)
-        if c.isEmpty || target.isEmpty { return false }
-        if c == target { return true }
-        if target.count >= 5 && c.contains(target) { return true }
-        let stripped = c.trimmingCharacters(in: CharacterSet(charactersIn: ".… "))
-        if stripped.count >= 6 && target.hasPrefix(stripped) { return true }
-        return false
+extension SidebarTarget {
+    var isInstalled: Bool { NSWorkspace.shared.urlForApplication(withBundleIdentifier: rawValue) != nil }
+    func title(en: Bool) -> String {
+        switch self {
+        case .antigravity: return "Antigravity"
+        case .qianwen: return en ? "Qianwen" : "千问"
+        case .doubao: return en ? "Doubao Work" : "豆包工作"
+        }
     }
 }

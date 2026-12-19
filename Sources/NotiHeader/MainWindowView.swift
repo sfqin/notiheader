@@ -100,11 +100,11 @@ struct MainWindowView: View {
         .environment(\.locale, Locale(identifier: lang == .en ? "en_US" : "zh_CN"))
         .frame(minWidth: 940, minHeight: 620)
         .onAppear {
-            settingsVM.refreshAXStatus()
+            settingsVM.refreshLaunchAtLoginStatus()
             statsVM.reload()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            settingsVM.refreshAXStatus()
+            settingsVM.refreshLaunchAtLoginStatus()
         }
     }
 
@@ -154,7 +154,7 @@ struct MainWindowView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     if let rel = appState.latestRelease {
                         Button {
-                            NSWorkspace.shared.open(rel.downloadURL ?? rel.pageURL)
+                            NSWorkspace.shared.open(rel.pageURL)
                         } label: {
                             HStack(spacing: 6) {
                                 Circle().fill(BentoTheme.accentGreen).frame(width: 6, height: 6)
@@ -263,7 +263,7 @@ struct MainWindowView: View {
                     case .dashboard:
                         DashboardPageView(appState: appState, vm: statsVM)
                     case .notifications:
-                        NotificationsSettingsPageView(appState: appState, vm: settingsVM)
+                        NotificationsSettingsPageView(appState: appState)
                     case .hooks:
                         HooksSettingsPageView(appState: appState, vm: settingsVM)
                     case .reporting:
@@ -937,7 +937,6 @@ private struct DashboardPageView: View {
 
 private struct NotificationsSettingsPageView: View {
     @ObservedObject var appState: AppState
-    @ObservedObject var vm: SettingsViewModel
 
     private var lang: AppLanguage { appState.config.language }
 
@@ -1144,39 +1143,72 @@ private struct NotificationsSettingsPageView: View {
                 }
             }
 
-            // Accessibility permission card
-            BentoCard(padding: 18) {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        HStack(spacing: 8) {
-                            Circle()
-                                .fill(vm.axTrusted ? BentoTheme.accentGreen : BentoTheme.accentOrange)
-                                .frame(width: 8, height: 8)
-                            Text(L("侧边栏会话定位（辅助功能 / 设备控制和数据访问）", "Sidebar Session Jump (Accessibility Permission)", lang: lang))
-                                .font(.system(size: 14, weight: .semibold))
+            if AXSidebarNavigator.usesPerTargetPermission {
+                BentoCard(padding: 14) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                                permissionGuideTitle.fixedSize(horizontal: true, vertical: false)
+                                Spacer(minLength: 0)
+                                permissionSettingsLink.fixedSize(horizontal: true, vertical: false)
+                            }
+                            VStack(alignment: .leading, spacing: 4) {
+                                permissionGuideTitle
+                                permissionSettingsLink
+                            }
                         }
-                        Spacer()
-                        if !vm.axTrusted {
-                            Button(L("前往授权", "Grant Access", lang: lang)) { AXSidebarNavigator.requestPermission() }
-                                .buttonStyle(.borderedProminent)
-                                .tint(BentoTheme.accentBlue)
-                            Button(L("定位 App", "Reveal App", lang: lang)) { AXSidebarNavigator.revealAppInFinder() }
-                                .buttonStyle(.bordered)
-                        }
-                        Button(L("刷新状态", "Refresh", lang: lang)) { vm.refreshAXStatus() }
-                            .buttonStyle(.bordered)
-                    }
 
-                    Text(vm.axTrusted
-                         ? L("已授权：点击刘海提醒时可自动切换到 Antigravity / 千问 / 豆包工作 的对应侧边栏会话。",
-                             "Granted: Clicking a notch alert automatically selects the matching sidebar conversation in desktop clients.", lang: lang)
-                         : L("未授权：授权后点击刘海提醒可直接切换桌面客户端侧边栏会话；未授权时仍可正常激活窗口。",
-                             "Not granted: Grant Accessibility to jump directly to sidebar conversations; window activation still works without it.", lang: lang))
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(vm.axTrusted ? BentoTheme.accentGreen : BentoTheme.textSecondary)
+                        permissionStep(1, title: L("打开系统设置", "Find the permission panel", lang: lang),
+                                       detail: L("进入「隐私与安全 → 系统与 App 保护覆盖」。",
+                                                 "Go to Privacy & Security → System & App Protection Override.", lang: lang))
+                        permissionStep(2, title: L("找到 NotiHeader", "Find NotiHeader", lang: lang),
+                                       detail: L("若未列出，先添加 NotiHeader，再点右侧 ⓘ。",
+                                                 "Add NotiHeader if it isn’t listed, then click ⓘ.", lang: lang))
+                        permissionStep(3, title: L("添加目标应用", "Add the target apps", lang: lang),
+                                       detail: L("只添加需要精准定位的 Antigravity 或千问，设为「始终」。",
+                                                 "Add only the Antigravity or Qianwen app you need and choose At Any Time.", lang: lang))
+                        Text(L("已有授权自动识别，未授权仍可接收提醒并打开来源应用。",
+                               "Existing permissions apply automatically. Without permission, alerts still open the source app.", lang: lang))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(BentoTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
+    }
+
+    private var permissionGuideTitle: some View {
+        Text(L("精准跳转权限（可选）", "Precise jump permissions (optional)", lang: lang))
+            .font(.system(size: 13, weight: .semibold))
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var permissionSettingsLink: some View {
+        Button {
+            AXSidebarNavigator.openPermissionSettings()
+        } label: {
+            HStack(spacing: 4) {
+                Text(L("打开系统设置", "Open System Settings", lang: lang))
+                Image(systemName: "arrow.up.right").accessibilityHidden(true)
+            }
+        }
+        .buttonStyle(.link)
+        .font(.system(size: 12))
+    }
+
+    private func permissionStep(_ number: Int, title: String, detail: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("\(number).")
+                .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                .foregroundStyle(BentoTheme.textSecondary)
+                .frame(width: 18, alignment: .leading)
+            (Text(title).fontWeight(.semibold) + Text(lang == .en ? ": " : "：") + Text(detail))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.system(size: 12))
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -1220,20 +1252,28 @@ private struct HooksSettingsPageView: View {
                     }
 
                     let _ = vm.hookCheckVersion
-                    let hookable = appState.registry.all.filter { $0.hook?.installer != nil || $0.watch != nil }
+                    let hookable = appState.registry.all.filter {
+                        $0.id == DoubaoNativeStop.agentID || $0.hook?.installer != nil || $0.watch != nil
+                    }
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                         ForEach(hookable) { spec in
-                            let isWatch = spec.hook?.installer == nil && spec.watch != nil
-                            let installed = isWatch ? true : HookInstaller.isInstalled(spec: spec)
+                            let isDoubao = spec.id == DoubaoNativeStop.agentID
+                            let isWatch = !isDoubao && spec.hook?.installer == nil && spec.watch != nil
+                            let installed = !isDoubao && (isWatch || HookInstaller.isInstalled(spec: spec))
+                            let status = isDoubao
+                                ? (AppState.doubaoStopAvailable
+                                   ? L("官方 Stop（需个人插件）", "Official Stop (personal plugin required)", lang: lang)
+                                   : L("此构建不支持豆包提醒", "Alerts unavailable in this build", lang: lang))
+                                : (isWatch ? L("日志监听中", "Watching logs", lang: lang)
+                                   : (installed ? L("Hook 已安装", "Hook installed", lang: lang)
+                                      : L("未安装", "Not installed", lang: lang)))
                             let muted = appState.config.mutedAgents.contains(spec.id)
                             HStack(spacing: 10) {
                                 AgentBrandIconView(spec: spec, size: 36, showCLIBadge: spec.id == "codebuddy")
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(StatsViewModel.localizedAgentName(spec, lang: lang))
                                         .font(.system(size: 13, weight: .semibold))
-                                    Text(isWatch
-                                         ? L("日志监听中", "Watching logs", lang: lang)
-                                         : (installed ? L("Hook 已安装", "Hook installed", lang: lang) : L("未安装", "Not installed", lang: lang)))
+                                    Text(status)
                                         .font(.system(size: 11))
                                         .foregroundStyle(installed ? BentoTheme.accentGreen : BentoTheme.textTertiary)
                                 }
@@ -1262,32 +1302,6 @@ private struct HooksSettingsPageView: View {
                             .font(.system(size: 12))
                             .foregroundStyle(BentoTheme.textSecondary)
                     }
-                }
-            }
-
-            // Custom JSON Plugins Bento Card
-            BentoCard(padding: 18) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(L("用户自定义 JSON 插件", "Custom JSON Plugins", lang: lang))
-                            .font(.system(size: 14, weight: .semibold))
-                        Text(L("放入 ~/Library/Application Support/NotiHeader/agents 即可零代码接入新 AI 工具",
-                               "Drop JSON plugin files into ~/Library/Application Support/NotiHeader/agents to add new agents", lang: lang))
-                            .font(.system(size: 12))
-                            .foregroundStyle(BentoTheme.textSecondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    Spacer()
-                    Button(L("打开插件目录", "Open Folder", lang: lang)) {
-                        NSWorkspace.shared.open(Paths.agentsDir)
-                    }
-                    .buttonStyle(.bordered)
-                    Button(L("重新加载插件", "Reload Plugins", lang: lang)) {
-                        appState.reloadPlugins()
-                        vm.hookCheckVersion += 1
-                    }
-                    .buttonStyle(.bordered)
                 }
             }
         }
@@ -1465,25 +1479,27 @@ private struct ReportingSettingsPageView: View {
                         .padding(12)
                         .background(RoundedRectangle(cornerRadius: 12).fill(BentoTheme.cardBgElevated))
 
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(L("自动检查更新", "Auto-Check Updates", lang: lang))
-                                    .font(.system(size: 13, weight: .medium))
-                                Text(L("启动时静默检测新版本", "Silently check for updates on launch", lang: lang))
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(BentoTheme.textTertiary)
+                        if !appState.usesTrustedUpdater {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(L("自动检查更新", "Auto-Check Updates", lang: lang))
+                                        .font(.system(size: 13, weight: .medium))
+                                    Text(L("启动时静默检查版本；此版本不下载安装更新", "Check on launch; this build does not download or install updates", lang: lang))
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(BentoTheme.textTertiary)
+                                }
+                                Spacer()
+                                Toggle("", isOn: Binding(
+                                    get: { appState.config.autoCheckUpdates },
+                                    set: { v in appState.updateConfig { $0.autoCheckUpdates = v } }
+                                ))
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .tint(BentoTheme.accentBlue)
                             }
-                            Spacer()
-                            Toggle("", isOn: Binding(
-                                get: { appState.config.autoCheckUpdates },
-                                set: { v in appState.updateConfig { $0.autoCheckUpdates = v } }
-                            ))
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .tint(BentoTheme.accentBlue)
+                            .padding(12)
+                            .background(RoundedRectangle(cornerRadius: 12).fill(BentoTheme.cardBgElevated))
                         }
-                        .padding(12)
-                        .background(RoundedRectangle(cornerRadius: 12).fill(BentoTheme.cardBgElevated))
                     }
 
                     HStack(spacing: 10) {
@@ -1495,8 +1511,8 @@ private struct ReportingSettingsPageView: View {
                         .disabled(appState.isCheckingUpdate)
 
                         if let rel = appState.latestRelease {
-                            Button(L("前往下载 v\(rel.version)", "Download v\(rel.version)", lang: lang)) {
-                                NSWorkspace.shared.open(rel.downloadURL ?? rel.pageURL)
+                            Button(L("查看发布说明 v\(rel.version)", "Release Notes v\(rel.version)", lang: lang)) {
+                                NSWorkspace.shared.open(rel.pageURL)
                             }
                             .buttonStyle(.bordered)
                         }

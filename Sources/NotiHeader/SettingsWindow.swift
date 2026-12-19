@@ -14,7 +14,6 @@ final class SettingsViewModel: ObservableObject {
     @Published var launchAtLoginError: String?
     @Published var hookStatusBanner: String = ""
     @Published var hookCheckVersion: Int = 0
-    @Published var axTrusted: Bool
 
     let appState: AppState
 
@@ -26,7 +25,6 @@ final class SettingsViewModel: ObservableObject {
         self.collectSeconds = appState.config.collectIntervalSeconds
         self.updateRepo = appState.config.updateRepo
         self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
-        self.axTrusted = AXSidebarNavigator.isTrusted
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {
@@ -44,14 +42,7 @@ final class SettingsViewModel: ObservableObject {
         }
     }
 
-    func refreshAXStatus() {
+    func refreshLaunchAtLoginStatus() {
         launchAtLogin = (SMAppService.mainApp.status == .enabled)
-        let nowTrusted = AXSidebarNavigator.isTrusted
-        let becameTrusted = !axTrusted && nowTrusted
-        axTrusted = nowTrusted
-        if becameTrusted {
-            let desktopBundleIDs = appState.registry.all.flatMap { $0.bundleIDs ?? [] }
-            AXSidebarNavigator.primeRunningApps(bundleIDs: desktopBundleIDs)
-        }
     }
 }

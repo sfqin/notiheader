@@ -135,7 +135,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             NSApp.setActivationPolicy(.regular)
         }
         if let w = mainWindow {
-            settingsVM?.refreshAXStatus()
+            settingsVM?.refreshLaunchAtLoginStatus()
             statsVM?.reload()
             w.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
@@ -215,14 +215,10 @@ final class MenuBarController: NSObject, NSWindowDelegate {
                 let preview = rel.notes.isEmpty
                     ? "当前版本：v\(UpdateChecker.currentVersion)\n最新版本：v\(rel.version)"
                     : "当前版本：v\(UpdateChecker.currentVersion) → v\(rel.version)\n\n" + String(rel.notes.prefix(600))
-                alert.informativeText = preview
-                alert.addButton(withTitle: "前往下载")
+                alert.informativeText = preview + "\n\n此版本仅检查更新，不下载安装。"
                 alert.addButton(withTitle: "查看发布页")
                 alert.addButton(withTitle: "稍后再说")
-                let resp = alert.runModal()
-                if resp == .alertFirstButtonReturn {
-                    NSWorkspace.shared.open(rel.downloadURL ?? rel.pageURL)
-                } else if resp == .alertSecondButtonReturn {
+                if alert.runModal() == .alertFirstButtonReturn {
                     NSWorkspace.shared.open(rel.pageURL)
                 }
             case .upToDate(let current, _):

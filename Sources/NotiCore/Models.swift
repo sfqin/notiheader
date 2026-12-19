@@ -21,7 +21,13 @@ public struct LaunchContext: Codable, Sendable {
     public var itermSessionID: String?
     public var termSessionID: String?
     public var tmuxPane: String?
+    /// Optional, non-secret origin hints used only to refuse ambiguous native navigation.
+    public var remoteOrigin: Bool?
+    public var accountScope: String?
+    public var userScope: String?
+    public var spaceScope: String?
     public var ancestry: [ProcInfo] = []
+    public var officialDoubaoStop: Bool?
 
     public init() {}
 

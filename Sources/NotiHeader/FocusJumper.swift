@@ -15,19 +15,6 @@ import NotiCore
 enum FocusJumper {
     private static let workQueue = DispatchQueue(label: "notiheader.focus", qos: .userInitiated)
 
-    /// Desktop apps whose sidebar supports AX session switching.
-    private static let axSidebarBundleIDs: Set<String> = [
-        "com.google.antigravity",
-        "com.alibaba.tongyi",
-        "com.work.pc.doubao",
-        "com.bot.pc.doubao",
-    ]
-
-    private static func supportsAXSidebar(bundleID: String?) -> Bool {
-        guard let bundleID else { return false }
-        return axSidebarBundleIDs.contains(bundleID)
-    }
-
     private static let knownTerminalApps: Set<String> = [
         "iTerm.app", "Terminal.app", "Warp.app", "Ghostty.app",
         "Alacritty.app", "kitty.app", "WezTerm.app", "Orca.app",
@@ -46,6 +33,7 @@ enum FocusJumper {
     ]
 
     static func focus(_ notification: NotchNotification) {
+        let token = AXSidebarNavigator.beginClick()
         let frontApp = NSWorkspace.shared.frontmostApplication
         let frontBundleID = frontApp?.bundleIdentifier
         let frontPID = frontApp?.processIdentifier
@@ -53,7 +41,7 @@ enum FocusJumper {
 
         workQueue.async {
             performFocus(
-                notification,
+                notification, token: token,
                 frontBundleID: frontBundleID,
                 frontPID: frontPID,
                 frontHidden: frontHidden
@@ -62,74 +50,78 @@ enum FocusJumper {
     }
 
     private static func performFocus(
-        _ notification: NotchNotification,
+        _ notification: NotchNotification, token: UUID,
         frontBundleID: String?,
         frontPID: pid_t?,
         frontHidden: Bool
     ) {
+        guard AXSidebarNavigator.current(token) else { return }
         let ctx = notification.context
 
-        // 1. Inspect host .app bundles from process ancestry, preferring terminals if present.
-        let hostApps = ctx.hostAppPaths
-        let terminalHost = hostApps.first(where: { knownTerminalApps.contains(($0 as NSString).lastPathComponent) })
-        let preferredHost = terminalHost ?? hostApps.first
-
-        // 2. Precise tab focus for iTerm2 and Apple Terminal (with already-focused no-op check).
-        if isITerm(hostApp: preferredHost, ctx: ctx) {
-            let alreadyFront = frontBundleID == "com.googlecode.iterm2"
-            if focusITerm(tty: ctx.tty, sessionID: ctx.itermSessionID, alreadyFront: alreadyFront) { return }
-        }
-        if isAppleTerminal(hostApp: preferredHost, ctx: ctx) {
-            let alreadyFront = frontBundleID == "com.apple.Terminal"
-            if focusAppleTerminal(tty: ctx.tty, alreadyFront: alreadyFront) { return }
-        }
-
-        // 3. Resolve the target desktop app URL and bundle ID.
+        // Prefer the actual nearest app, never an inherited terminal variable over a nonterminal host.
+        let preferredHost = ctx.hostAppPaths.first { Bundle(url: URL(fileURLWithPath: $0))?.bundleIdentifier != "io.notiheader.app" }
+        let hostBundle = preferredHost.flatMap { Bundle(url: URL(fileURLWithPath: $0))?.bundleIdentifier }
         let target = resolveTargetApp(preferredHost: preferredHost, ctx: ctx, bundleIDs: notification.bundleIDs)
-        let hostedByOtherApp = target?.bundleID.map { !notification.bundleIDs.contains($0) } ?? false
-        let isRunningInHostOrTerminal = terminalHost != nil || ctx.tty != nil || ctx.termProgram != nil || hostedByOtherApp
 
         // 4. Check if target app is already frontmost with a visible window.
         let alreadyFrontVisible: Bool = {
-            guard let frontPID, let bid = target?.bundleID, frontBundleID == bid else { return false }
+            guard let frontPID, let target, let bid = target.bundleID, frontBundleID == bid,
+                  NSRunningApplication(processIdentifier: frontPID)?.bundleURL?.standardizedFileURL.resolvingSymlinksInPath() ==
+                    target.url.standardizedFileURL.resolvingSymlinksInPath() else { return false }
             return !frontHidden && hasVisibleOnScreenWindow(pid: frontPID)
         }()
 
-        // 5. Session-level deep link (WorkBuddy, Codex Desktop — only when not running inside a terminal/host app).
-        if !isRunningInHostOrTerminal,
-           let linkStr = notification.sessionDeepLink,
-           let deepLinkURL = URL(string: linkStr) {
-            if alreadyFrontVisible, let frontPID,
-               isFrontWindowAlreadyOnSession(notification: notification, pid: frontPID) {
-                Log.info("FocusJumper: already on target session (\(notification.agentID)/\(notification.sessionID ?? "")), no-op")
-                return
-            }
-            Log.info("FocusJumper: opening session deep link \(linkStr)")
-            let cfg = NSWorkspace.OpenConfiguration()
-            cfg.activates = true
-            if let appURL = target?.url {
-                unhideIfNeeded(bundleID: target?.bundleID)
-                NSWorkspace.shared.open([deepLinkURL], withApplicationAt: appURL, configuration: cfg) { _, err in
-                    if let err { Log.info("FocusJumper open deepLink failed: \(err)") }
+        if let target, let bid = target.bundleID,
+           let url = LaunchRouting.nativeURL(agent: notification.agentID, target: bid, id: notification.sessionID, context: ctx, hostBundle: hostBundle,
+                localSession: { LaunchRouting.localSessionExists(agent: $0, id: $1, context: ctx) },
+                existingPanel: { origin in
+                    guard NSRunningApplication.runningApplications(withBundleIdentifier: LaunchRouting.iTerm).contains(where: { $0.bundleURL?.standardizedFileURL == target.url.standardizedFileURL }),
+                          let tty = origin.tty else { return false }
+                    // Require a still-living process of the captured TTY + same executable; don't
+                    // select by tty or index. iTerm itself resolves the complete original GUID.
+                    return origin.ancestry.contains { process in
+                        guard process.pid > 1, let path = process.path else { return false }
+                        return ProcessTree.path(pid: process.pid) == path && ProcessTree.tty(pid: process.pid) == tty
+                    }
+                }),
+           LaunchRouting.canOpenSessionURL(url, declaredSchemes: target.urlSchemes) {
+            guard AXSidebarNavigator.current(token) else { return }
+            let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
+            unhideIfNeeded(bundleID: bid)
+            NSWorkspace.shared.open([url], withApplicationAt: target.url, configuration: cfg) { app, error in
+                guard AXSidebarNavigator.current(token) else { return }
+                if error != nil || app?.bundleIdentifier != bid {
+                    Log.info("FocusJumper: native request rejected; source activation only (\(bid))")
+                    activateApp(at: target.url, bundleID: bid)
+                } else {
+                    // A handler accepted delivery; only the visible destination can prove a hit.
+                    Log.info("FocusJumper: native request delivered; destination unverified (\(bid))")
                 }
-            } else {
-                NSWorkspace.shared.open(deepLinkURL)
             }
             return
         }
 
-        // 6. Regular desktop apps (Orca, Antigravity, Qianwen, DoubaoWork, Warp, etc.):
-        //    Only run AX sidebar navigation for supported desktop chat apps (not Orca/terminals).
         if let target {
-            let canAXSwitch = supportsAXSidebar(bundleID: target.bundleID)
-            let sessionTitle = canAXSwitch
-                ? notification.sessionID.flatMap { lookupSessionTitle(agentID: notification.agentID, sessionID: $0) }
-                : nil
+            var probed = false
+            let sidebarTarget = SidebarTarget.eligible(
+                agent: notification.agentID, target: target.bundleID, sessionID: notification.sessionID,
+                context: ctx, hostBundle: hostBundle,
+                knownTerminalHost: ctx.hostAppPaths.contains { knownTerminalApps.contains(($0 as NSString).lastPathComponent) },
+                registeredBundles: notification.bundleIDs, probe: { probed = true; return AXSidebarNavigator.allowsAccess(to: $0) }
+            )
+            let identity = sidebarTarget.flatMap { t -> SidebarIdentity? in
+                if t == .doubao, ctx.officialDoubaoStop == true { return SidebarIdentity(title:"") }
+                return notification.sessionID.flatMap { lookupSessionTitle(agentID: t.agentID, sessionID: $0) }
+            }
+            if let fixed = target.bundleID.flatMap(SidebarTarget.init(rawValue:)) {
+                let stage = sidebarTarget == nil ? (probed ? "permissionUnavailable" : "originRejected") : (identity == nil ? "noUniqueTitle" : (identity?.title.isEmpty == true ? "eligibleAuthoritativeID" : "eligibleTitleResolved"))
+                Log.info("SidebarRoute target=\(fixed.agentID) stage=route result=\(stage)")
+            }
             let label = target.bundleID ?? target.url.lastPathComponent
             if alreadyFrontVisible {
-                if let title = sessionTitle, !title.isEmpty, let frontPID {
+                if let sidebarTarget, let identity, let sid = notification.sessionID, let frontPID {
                     DispatchQueue.main.async {
-                        AXSidebarNavigator.focusSessionWithRetry(pid: frontPID, title: title, label: label)
+                        AXSidebarNavigator.focusSessionWithRetry(pid: frontPID, target: sidebarTarget, title: identity.title, project: identity.project, sessionID: sid, token: token)
                     }
                 } else {
                     Log.info("FocusJumper: \(label) is already frontmost, no-op")
@@ -137,12 +129,16 @@ enum FocusJumper {
                 return
             }
 
-            activateApp(at: target.url, bundleID: target.bundleID)
-            if let title = sessionTitle, !title.isEmpty, let bid = target.bundleID {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                    if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bid).first {
-                        AXSidebarNavigator.focusSessionWithRetry(pid: running.processIdentifier, title: title, label: label)
-                    }
+            // Always activate first; inability to execute AX navigation is not
+            // an error for ordinary app activation and never triggers a prompt.
+            guard AXSidebarNavigator.current(token) else { return }
+            activateApp(at: target.url, bundleID: target.bundleID) { app in
+                guard let app, let sidebarTarget, app.bundleIdentifier == sidebarTarget.rawValue,
+                      app.bundleURL?.standardizedFileURL.resolvingSymlinksInPath() == target.url.standardizedFileURL.resolvingSymlinksInPath(),
+                      let identity, let sid = notification.sessionID else { return }
+                let pid = app.processIdentifier
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.20) {
+                    AXSidebarNavigator.focusSessionWithRetry(pid: pid, target: sidebarTarget, title: identity.title, project: identity.project, sessionID: sid, token: token)
                 }
             }
             return
@@ -156,6 +152,11 @@ enum FocusJumper {
     private struct TargetApp {
         let url: URL
         let bundleID: String?
+
+        var urlSchemes: Set<String> {
+            guard let schemes = Bundle(url: url)?.infoDictionary?["CFBundleURLTypes"] as? [[String: Any]] else { return [] }
+            return Set(schemes.flatMap { ($0["CFBundleURLSchemes"] as? [String]) ?? [] })
+        }
     }
 
     /// Only allow launching apps from standard Applications directories (or already-running apps / known agent bundles)
@@ -208,16 +209,21 @@ enum FocusJumper {
         }
     }
 
-    private static func activateApp(at url: URL, bundleID: String?) {
+    private static func activateApp(
+        at url: URL,
+        bundleID: String?,
+        onOpened: ((NSRunningApplication?) -> Void)? = nil
+    ) {
         unhideIfNeeded(bundleID: bundleID)
         let cfg = NSWorkspace.OpenConfiguration()
         cfg.activates = true
         // Always go through LaunchServices (`openApplication`) instead of `NSRunningApplication.activate`,
         // because macOS 14+ silently ignores cooperative `activate` from background `.accessory` apps.
-        NSWorkspace.shared.openApplication(at: url, configuration: cfg) { _, err in
+        NSWorkspace.shared.openApplication(at: url, configuration: cfg) { app, err in
             if let err {
                 Log.info("FocusJumper openApplication failed for \(url.path): \(err)")
             }
+            onOpened?(err == nil ? app : nil)
         }
     }
 
@@ -238,66 +244,43 @@ enum FocusJumper {
         return false
     }
 
-    private static func isFrontWindowAlreadyOnSession(notification: NotchNotification, pid: pid_t) -> Bool {
-        guard AXSidebarNavigator.isTrusted, let sid = notification.sessionID, !sid.isEmpty else { return false }
-        if let sessionTitle = lookupSessionTitle(agentID: notification.agentID, sessionID: sid),
-           !sessionTitle.isEmpty {
-            return AXSidebarNavigator.isAlreadyViewing(pid: pid, title: sessionTitle)
-        }
-        return AXSidebarNavigator.isAlreadyViewing(pid: pid, title: sid)
-    }
-
-    private static func lookupSessionTitle(agentID: String, sessionID: String) -> String? {
+    private struct SidebarIdentity { let title: String; var project: String? = nil }
+    private static func lookupSessionTitle(agentID: String, sessionID: String) -> SidebarIdentity? {
         switch agentID {
-        case "workbuddy":
-            let rows = SQLiteReader.rows(
-                db: Paths.expand("~/.workbuddy/workbuddy.db"),
-                sql: "SELECT COALESCE(NULLIF(custom_title,''), title) FROM sessions WHERE id = ? LIMIT 1",
-                args: [sessionID]
-            )
-            return rows.first?.first
-        case "codex":
-            let rows = SQLiteReader.rows(
-                db: Paths.expand("~/.codex/state_5.sqlite"),
-                sql: "SELECT title FROM threads WHERE id = ? LIMIT 1",
-                args: [sessionID]
-            )
-            return rows.first?.first
         case "antigravity":
-            var dbPaths = [
-                Paths.expand("~/.gemini/antigravity/conversation_summaries.db"),
-                Paths.expand("~/.gemini/antigravity-cli/conversation_summaries.db"),
-                Paths.expand("~/.gemini/antigravity-ide/conversation_summaries.db"),
-            ]
-            dbPaths.append(contentsOf: FileGlob.expand("~/Library/Application Support/orca/agy-sessions/*/conversation_summaries.db"))
-            for db in dbPaths where FileManager.default.fileExists(atPath: db) {
-                let rows = SQLiteReader.rows(
-                    db: db,
-                    sql: "SELECT title FROM conversation_summaries WHERE conversation_id = ? LIMIT 1",
-                    args: [sessionID]
-                )
-                if let t = rows.first?.first, !t.isEmpty { return t }
-            }
-            return nil
+            // The CLI/IDE and other hosts also have summary databases. They
+            // cannot establish that a desktop sidebar owns this conversation.
+            let rows = SQLiteReader.rows(db: Paths.expand("~/.gemini/antigravity/conversation_summaries.db"),
+                                         sql: "SELECT title FROM conversation_summaries WHERE conversation_id = ? LIMIT 1",
+                                         args: [sessionID])
+            return (rows.first?.first).map { SidebarIdentity(title:$0) }
         case "qwen":
-            for file in FileGlob.expand("~/Library/Application Support/Qianwen/qwen-agent/*/projects/*/sessions/sessions.json") {
+            var result: SidebarIdentity?
+            let files = FileGlob.expand("~/Library/Application Support/Qianwen/qwen-agent/*/projects/*/sessions/sessions.json")
+            func projectKey(_ file: String) -> String {
+                URL(fileURLWithPath:file).deletingLastPathComponent().deletingLastPathComponent().lastPathComponent
+            }
+            for file in files {
                 guard let data = try? Data(contentsOf: URL(fileURLWithPath: file)),
                       let json = JSONValue.parse(data),
                       case .array(let threads) = json["threads"] else { continue }
-                for t in threads where t.string(at: "id") == sessionID {
-                    if let title = t.string(at: "title"), !title.isEmpty { return title }
-                }
+                let entries = threads.map { (id:$0.string(at:"id") ?? "", title:$0.string(at:"title") ?? "") }
+                guard entries.contains(where: { $0.id == sessionID }) else { continue }
+                let project = projectKey(file)
+                guard result == nil, files.filter({ projectKey($0) == project }).count == 1,
+                      let title = SidebarEvidence.qwenIndexTitle(entries,sessionID:sessionID) else { return nil }
+                result = SidebarIdentity(title:title,project:project)
             }
-            return nil
+            return result
         case "doubao":
-            return lookupDoubaoSessionTitle(sessionID: sessionID)
+            return lookupDoubaoSessionTitle(sessionID: sessionID).map { SidebarIdentity(title:$0) }
         default:
             return nil
         }
     }
 
     /// Reads DoubaoWork's conversation title for `sessionID` from Chromium's IndexedDB `.log`
-    /// (V8 serialized object containing `conversation_id` + `name`), falling back to `assignment.md`.
+    /// (V8 serialized object containing `conversation_id` + `name`); never substitutes a message body.
     private static func lookupDoubaoSessionTitle(sessionID: String) -> String? {
         let logFiles = FileGlob.expand("~/Library/Application Support/DoubaoWork/Default/IndexedDB/chrome_doubaowork-chat_0.indexeddb.leveldb/*.log")
         let sidBytes = Data(sessionID.utf8)
@@ -344,130 +327,7 @@ enum FocusJumper {
                 }
             }
         }
-        if let bestTitle { return bestTitle }
-
-        // Fallback: first user prompt in assignment.md
-        let assignPattern = "~/Library/Application Support/DoubaoWork/Default/.doubaowork/agent_mode/workspace/.sessions/\(sessionID)/agents/*/system/assignment.md"
-        if let path = FileGlob.expand(assignPattern).first,
-           let content = try? String(contentsOfFile: path, encoding: .utf8) {
-            let lines = content.components(separatedBy: .newlines)
-            for i in 0..<lines.count where lines[i].hasPrefix("## [") {
-                if i + 1 < lines.count {
-                    let prompt = lines[i + 1].trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !prompt.isEmpty { return prompt }
-                }
-            }
-        }
-        return nil
+        return bestTitle
     }
 
-    // MARK: - Terminal tab focus (with already-on-tab no-op check)
-
-    private static func isITerm(hostApp: String?, ctx: LaunchContext) -> Bool {
-        if hostApp?.hasSuffix("/iTerm.app") == true { return true }
-        if ctx.bundleID == "com.googlecode.iterm2" { return true }
-        if ctx.termProgram == "iTerm.app" || ctx.itermSessionID != nil { return true }
-        return false
-    }
-
-    private static func isAppleTerminal(hostApp: String?, ctx: LaunchContext) -> Bool {
-        if hostApp?.hasSuffix("/Terminal.app") == true { return true }
-        if ctx.bundleID == "com.apple.Terminal" { return true }
-        if ctx.termProgram == "Apple_Terminal" { return true }
-        return false
-    }
-
-    private static func focusITerm(tty: String?, sessionID: String?, alreadyFront: Bool) -> Bool {
-        let escapedTTY = appleScriptEscape(tty ?? "")
-        let uid = sessionID?.split(separator: ":").last.map(String.init) ?? ""
-        let escapedUID = appleScriptEscape(uid)
-        guard !escapedTTY.isEmpty || !escapedUID.isEmpty else {
-            if alreadyFront { return true }
-            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.googlecode.iterm2") {
-                activateApp(at: url, bundleID: "com.googlecode.iterm2")
-                return true
-            }
-            return false
-        }
-        let checkAlready = alreadyFront ? """
-            try
-                set curS to current session of current tab of front window
-                if ("\(escapedUID)" is not "" and unique id of curS is "\(escapedUID)") or ("\(escapedTTY)" is not "" and tty of curS is "\(escapedTTY)") then
-                    return "already"
-                end if
-            end try
-        """ : ""
-        let script = """
-        tell application "iTerm2"
-            \(checkAlready)
-            repeat with w in windows
-                repeat with t in tabs of w
-                    repeat with s in sessions of t
-                        if ("\(escapedUID)" is not "" and unique id of s is "\(escapedUID)") or ("\(escapedTTY)" is not "" and tty of s is "\(escapedTTY)") then
-                            select w
-                            select t
-                            select s
-                            activate
-                            return "ok"
-                        end if
-                    end repeat
-                end repeat
-            end repeat
-        end tell
-        """
-        let res = runAppleScript(script)
-        return res == "ok" || res == "already"
-    }
-
-    private static func focusAppleTerminal(tty: String?, alreadyFront: Bool) -> Bool {
-        let escapedTTY = appleScriptEscape(tty ?? "")
-        guard !escapedTTY.isEmpty else {
-            if alreadyFront { return true }
-            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") {
-                activateApp(at: url, bundleID: "com.apple.Terminal")
-                return true
-            }
-            return false
-        }
-        let checkAlready = alreadyFront ? """
-            try
-                if tty of selected tab of front window is "\(escapedTTY)" then
-                    return "already"
-                end if
-            end try
-        """ : ""
-        let script = """
-        tell application "Terminal"
-            \(checkAlready)
-            repeat with w in windows
-                repeat with t in tabs of w
-                    if tty of t is "\(escapedTTY)" then
-                        set selected of t to true
-                        set index of w to 1
-                        activate
-                        return "ok"
-                    end if
-                end repeat
-            end repeat
-        end tell
-        """
-        let res = runAppleScript(script)
-        return res == "ok" || res == "already"
-    }
-
-    private static func runAppleScript(_ source: String) -> String? {
-        var error: NSDictionary?
-        let script = NSAppleScript(source: source)
-        let result = script?.executeAndReturnError(&error)
-        if let error {
-            Log.info("FocusJumper AppleScript error: \(error)")
-            return nil
-        }
-        return result?.stringValue
-    }
-
-    private static func appleScriptEscape(_ s: String) -> String {
-        s.replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-    }
 }
