@@ -31,7 +31,7 @@ public enum UpdateChecker {
         if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !v.isEmpty {
             return v
         }
-        return "0.1.17"
+        return "0.1.18"
     }
 
     /// Default official GitHub repository used when neither user config nor Info.plist overrides it.
@@ -124,17 +124,17 @@ public enum UpdateChecker {
             return .upToDate(current: cleanCurrent, latest: cleanLatest)
         }
 
-        // Prefer .dmg, then .zip asset if available.
-        var dmgURL: URL?
-        var zipURL: URL?
+        // Only the canonical, version-matched Universal ZIP is safe for all supported Macs.
+        // For older releases and third-party naming, open the verified release page instead.
+        let universalName = "NotiHeader-\(rawTag)-macos-universal.zip"
+        var universalURL: URL?
         if case .array(let assets) = json["assets"] {
             for asset in assets {
                 guard let name = asset.string(at: "name"),
                       let dl = asset.string(at: "browser_download_url"), let url = URL(string: dl),
                       let path = releasePath(url, expectedRepo: page[0] + "/" + page[1]),
                       path.count == 6, path[3] == "download", path[4] == rawTag, path[5] == name else { continue }
-                if name.lowercased().hasSuffix(".dmg") && dmgURL == nil { dmgURL = url }
-                else if name.lowercased().hasSuffix(".zip") && zipURL == nil { zipURL = url }
+                if name == universalName { universalURL = url; break }
             }
         }
 
@@ -146,7 +146,7 @@ public enum UpdateChecker {
             title: title,
             notes: notes,
             pageURL: pageURL,
-            downloadURL: dmgURL ?? zipURL,
+            downloadURL: universalURL,
             publishedAt: published
         ))
     }

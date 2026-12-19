@@ -84,7 +84,8 @@ https://github.com/user-attachments/assets/aec6db07-5125-4f5f-b722-56511ac5a197
 
 ### 环境要求
 
-- **GitHub v0.1.17 公共安装包：Apple Silicon（arm64），macOS 14.0+**。Intel 源码已交叉编译，未在 Intel 实机运行验收；本版不提供 Intel 或通用预编译包。公开版不含专用签名、私有更新源或已安装的豆包插件，也不承诺授权跨机器继承。
+- v0.1.17 已发布的 ZIP 仅含 arm64。新构建流程（v0.1.18 候选）生成一个支持 Intel 与 Apple Silicon 的 `NotiHeader-v<版本>-macos-universal.zip`，最低 macOS 14.0。是否已正式发布请以 Releases 为准。双架构不代表已验证所有型号、系统和第三方来源。
+- 默认公共包是 ad-hoc 签名；「检查更新」会打开经校验的 Universal 下载或 Release 页面，由用户完成替换，不会静默安装，也不承诺权限继承。独立配置受信签名与 Sparkle 才有应用内安装；不要分发单机私有签名、密钥或更新源。
 - **Swift 6.0+**（仅需系统 Command Line Tools，无需完整 Xcode）
 
 ### 构建与运行

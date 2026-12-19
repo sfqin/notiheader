@@ -775,7 +775,7 @@ struct NotiCoreTests {
           "body": "新增检查更新功能",
           "html_url": "https://github.com/alice/notiheader/releases/tag/v0.2.0",
           "assets": [
-            { "name": "NotiHeader-0.2.0.zip", "browser_download_url": "https://github.com/alice/notiheader/releases/download/v0.2.0/NotiHeader-0.2.0.zip" },
+            { "name": "NotiHeader-v0.2.0-macos-universal.zip", "browser_download_url": "https://github.com/alice/notiheader/releases/download/v0.2.0/NotiHeader-v0.2.0-macos-universal.zip" },
             { "name": "NotiHeader-0.2.0.dmg", "browser_download_url": "https://github.com/alice/notiheader/releases/download/v0.2.0/NotiHeader-0.2.0.dmg" }
           ]
         }
@@ -784,7 +784,7 @@ struct NotiCoreTests {
         if case .updateAvailable(let info) = res {
             #expect(info.version == "0.2.0")
             #expect(info.notes == "新增检查更新功能")
-            #expect(info.downloadURL?.absoluteString.hasSuffix(".dmg") == true)
+            #expect(info.downloadURL?.absoluteString.hasSuffix("macos-universal.zip") == true)
         } else {
             Issue.record("Expected updateAvailable, got \(res)")
         }

@@ -3,8 +3,8 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="NotiHeader"
-VERSION="${VERSION:-0.1.17}"
-BUILD_NUMBER="${BUILD_NUMBER:-31}"
+VERSION="${VERSION:-0.1.18}"
+BUILD_NUMBER="${BUILD_NUMBER:-32}"
 if [ -z "${GITHUB_REPO:-}" ]; then
   ORIGIN_URL="$(git -C "$ROOT_DIR" remote get-url origin 2>/dev/null || true)"
   if [[ "$ORIGIN_URL" =~ github\.com[:/]([^/]+/[^/.]+)(\.git)?$ ]]; then
@@ -96,10 +96,14 @@ if [[ "$SPARKLE_ENABLED" == 1 ]]; then
   SPARKLE_DIR="$("$ROOT_DIR/scripts/prepare-sparkle.sh" "${sparkle_args[@]}")"
 fi
 
-BUILD_FLAGS=(-c release)
-if [[ -n "${NOTIHEADER_SCRATCH_PATH:-}" ]]; then
-  BUILD_FLAGS+=(--scratch-path "$NOTIHEADER_SCRATCH_PATH")
-fi
+# Build each native product separately. Never derive release architecture from uname.
+export MACOSX_DEPLOYMENT_TARGET=14.0
+SDKROOT="$(/usr/bin/xcrun --sdk macosx --show-sdk-path)"
+BUILD_FLAGS=(-c release --sdk "$SDKROOT"
+  -Xswiftc -file-prefix-map -Xswiftc "$ROOT_DIR=."
+  -Xswiftc -debug-prefix-map -Xswiftc "$HOME=/build"
+  -Xcc "-ffile-prefix-map=$ROOT_DIR=.")
+SCRATCH="${NOTIHEADER_SCRATCH_PATH:-$ROOT_DIR/.build/universal}"
 if [[ -n "${NOTIHEADER_SWIFT_BUILD_SYSTEM:-}" ]]; then
   BUILD_FLAGS+=(--build-system "$NOTIHEADER_SWIFT_BUILD_SYSTEM")
 fi
@@ -107,17 +111,21 @@ if [[ "$SPARKLE_ENABLED" == 1 ]]; then
   BUILD_FLAGS+=(-Xswiftc -DNOTIHEADER_SPARKLE -Xswiftc -F -Xswiftc "$SPARKLE_DIR"
                 -Xlinker -F -Xlinker "$SPARKLE_DIR" -Xlinker -rpath -Xlinker '@loader_path/../Frameworks')
 fi
-echo "==> Building release binaries (NotiHeader + nh)..."
 cd "$ROOT_DIR"
-swift build "${BUILD_FLAGS[@]}"
-BIN_DIR="$(swift build "${BUILD_FLAGS[@]}" --show-bin-path)"
-echo "==> Binaries in: $BIN_DIR"
-
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
-
-cp -f "$BIN_DIR/NotiHeader" "$APP_BUNDLE/Contents/MacOS/NotiHeader"
-cp -f "$BIN_DIR/nh" "$APP_BUNDLE/Contents/MacOS/nh"
-chmod +x "$APP_BUNDLE/Contents/MacOS/NotiHeader" "$APP_BUNDLE/Contents/MacOS/nh"
+binary_dirs=()
+for arch in arm64 x86_64; do
+  flags=("${BUILD_FLAGS[@]}" --triple "$arch-apple-macosx14.0" --scratch-path "$SCRATCH/$arch")
+  echo "==> Building native $arch products (macOS 14+)..."
+  swift build "${flags[@]}"
+  binary_dirs+=("$(swift build "${flags[@]}" --show-bin-path)")
+done
+for product in NotiHeader nh; do
+  dest="$APP_BUNDLE/Contents/MacOS/$product"
+  /usr/bin/lipo -create "${binary_dirs[0]}/$product" "${binary_dirs[1]}/$product" -output "$dest"
+  /usr/bin/strip -S "$dest"
+  chmod 755 "$dest"
+done
 if [ -f "$ROOT_DIR/Resources/AppIcon.icns" ]; then
   cp -f "$ROOT_DIR/Resources/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 fi
@@ -236,7 +244,7 @@ else
   /usr/bin/codesign "${SIGN_FLAGS[@]}" --sign "$SIGN_IDENTITY" --identifier io.notiheader.app.nh "$APP_BUNDLE/Contents/MacOS/nh"
   /usr/bin/codesign "${SIGN_FLAGS[@]}" --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
 fi
-/usr/bin/codesign --verify --deep --strict "$APP_BUNDLE"
+/usr/bin/python3 "$ROOT_DIR/scripts/verify-universal-app.py" "$APP_BUNDLE"
 if [[ "$SIGN_MODE" == developer-id ]]; then
   for bin in "$APP_BUNDLE" "$APP_BUNDLE/Contents/MacOS/nh"; do
     signature=$(/usr/bin/codesign -dv --verbose=4 "$bin" 2>&1)

@@ -215,10 +215,14 @@ final class MenuBarController: NSObject, NSWindowDelegate {
                 let preview = rel.notes.isEmpty
                     ? "当前版本：v\(UpdateChecker.currentVersion)\n最新版本：v\(rel.version)"
                     : "当前版本：v\(UpdateChecker.currentVersion) → v\(rel.version)\n\n" + String(rel.notes.prefix(600))
-                alert.informativeText = preview + "\n\n此版本仅检查更新，不下载安装。"
+                alert.informativeText = preview + "\n\n该公开版本不会自动安装。下载 ZIP 后，请手动替换应用。"
+                if rel.downloadURL != nil { alert.addButton(withTitle: "下载通用 ZIP") }
                 alert.addButton(withTitle: "查看发布页")
                 alert.addButton(withTitle: "稍后再说")
-                if alert.runModal() == .alertFirstButtonReturn {
+                let choice = alert.runModal()
+                if let download = rel.downloadURL, choice == .alertFirstButtonReturn {
+                    NSWorkspace.shared.open(download)
+                } else if choice == (rel.downloadURL == nil ? .alertFirstButtonReturn : .alertSecondButtonReturn) {
                     NSWorkspace.shared.open(rel.pageURL)
                 }
             case .upToDate(let current, _):

@@ -18,7 +18,7 @@ struct PermissionUpdatePolicyTests {
     @Test func updateMetadataMustBelongToConfiguredRepository() throws {
         let tag = "v1.2.0"
         let page = "https://github.com/alice/notiheader/releases/tag/" + tag
-        let valid = "https://github.com/alice/notiheader/releases/download/" + tag + "/NotiHeader.zip"
+        let valid = "https://github.com/alice/notiheader/releases/download/" + tag + "/NotiHeader-v1.2.0-macos-universal.zip"
         for bad in ["https://example.com/notiheader/releases/tag/" + tag,
                     "https://github.com.evil/alice/notiheader/releases/tag/" + tag,
                     "http://github.com/alice/notiheader/releases/tag/" + tag,
@@ -34,7 +34,7 @@ struct PermissionUpdatePolicyTests {
             "tag_name": tag, "html_url": page,
             "assets": [
                 ["name": "unsafe.dmg", "browser_download_url": "https://example.com/unsafe.dmg"],
-                ["name": "NotiHeader.zip", "browser_download_url": valid]
+                ["name": "NotiHeader-v1.2.0-macos-universal.zip", "browser_download_url": valid]
             ]
         ])
         if case .updateAvailable(let info) = UpdateChecker.parseRelease(data: payload, currentVersion: "1.0.0", expectedRepo: "alice/notiheader") {

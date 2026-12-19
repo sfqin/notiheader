@@ -1,0 +1,85 @@
+# Acceptance branch only. This workflow has no release or package-publishing permission.
+name: Universal native QA
+
+on:
+  push:
+    branches: [qa/notiheader-universal-native]
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    runs-on: macos-15
+    timeout-minutes: 18
+    env:
+      GITHUB_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build one public app archive
+        run: |
+          test "$(uname -m)" = arm64
+          sw_vers
+          swift --version
+          ./scripts/build-app.sh
+          ./scripts/package-public-universal.sh dist/NotiHeader.app artifact
+          test -f artifact/NotiHeader-v0.1.18-macos-universal.zip
+          cd artifact
+          shasum -a 256 NotiHeader-v0.1.18-macos-universal.zip > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: universal-public-0.1.18
+          path: artifact/
+          if-no-files-found: error
+          retention-days: 7
+  native:
+    needs: candidate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-15-intel, arch: x86_64 }
+          - { runner: macos-15, arch: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      EXPECTED_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: universal-public-0.1.18
+          path: artifact
+      - name: Identify native host and verify exact tested bytes
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+          case "$EXPECTED_ARCH" in
+            arm64) test "$(sysctl -n hw.optional.arm64)" = 1 ;;
+            x86_64) test "$(sysctl -in hw.optional.arm64 || true)" != 1 ;;
+            *) exit 2 ;;
+          esac
+          translated="$(sysctl -in sysctl.proc_translated || true)"
+          test "${translated:-0}" = 0
+          sw_vers
+          printf 'native=%s translated=%s CPU=%s\n' "$(uname -m)" "${translated:-0}" "$(sysctl -n machdep.cpu.brand_string)"
+          swift --version
+          (cd artifact && shasum -a 256 -c SHA256SUMS && cat SHA256SUMS)
+          ditto -x -k artifact/NotiHeader-v0.1.18-macos-universal.zip unpacked
+          /usr/bin/python3 scripts/verify-universal-app.py unpacked/NotiHeader.app --public
+          /usr/bin/arch "-$EXPECTED_ARCH" unpacked/NotiHeader.app/Contents/MacOS/nh --help
+      - name: Exercise the installed app in isolation
+        run: bash scripts/test-hosted-universal-smoke.sh unpacked/NotiHeader.app "$EXPECTED_ARCH"
+      - name: Native Swift and packaging regression
+        if: always()
+        run: |
+          swift test --enable-swift-testing
+          bash scripts/test-doubao-stop-template.sh
+          bash scripts/test-trusted-package-guards.sh
+          bash scripts/test-universal-guards.sh

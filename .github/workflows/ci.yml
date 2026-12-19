@@ -6,14 +6,30 @@ on:
   pull_request:
     branches: [ main ]
 
+permissions:
+  contents: read
+
 jobs:
   build-and-test:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-15, arch: arm64 }
+          - { runner: macos-15-intel, arch: x86_64 }
+    runs-on: ${{ matrix.runner }}
+    env:
+      EXPECTED_ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Run unit tests
-        run: swift test
-
-      - name: Build release .app bundle
-        run: ./scripts/build-app.sh
+      - name: Native regression and Universal packaging guards
+        run: |
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+          swift test --enable-swift-testing
+          bash scripts/test-doubao-stop-template.sh
+          bash scripts/test-trusted-package-guards.sh
+          bash scripts/test-universal-guards.sh
+      - name: Build and exercise the Universal app's native helper
+        run: |
+          ./scripts/build-app.sh
+          /usr/bin/arch "-$EXPECTED_ARCH" dist/NotiHeader.app/Contents/MacOS/nh --help
