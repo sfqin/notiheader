@@ -2,6 +2,12 @@
 
 All notable changes to NotiHeader will be documented in this file.
 
+## v0.1.18 (build 32)
+
+- Compile and merge both native slices of the app and bundled `nh` before signing. Require macOS 14.0, check all nested native components, and verify the archived bundle.
+- Publish one canonical Universal ZIP after native CI checks on both runner architectures. The public updater selects only that version-matched ZIP or falls back to the verified release page for manual installation.
+- Run the same release archive natively on Intel and Apple silicon GitHub macOS runners, including app startup, authenticated local IPC, usage persistence and restart.
+
 ## v0.1.17
 
 - 精简「提醒与音效」及「Hook 与扩展」，加入中英文三步精准跳转权限指引。

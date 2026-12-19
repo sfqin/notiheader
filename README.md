@@ -84,7 +84,8 @@ https://github.com/user-attachments/assets/aec6db07-5125-4f5f-b722-56511ac5a197
 
 ### 环境要求
 
-- **GitHub v0.1.17 公共安装包：Apple Silicon（arm64），macOS 14.0+**。Intel 源码已交叉编译，未在 Intel 实机运行验收；本版不提供 Intel 或通用预编译包。公开版不含专用签名、私有更新源或已安装的豆包插件，也不承诺授权跨机器继承。
+- **v0.1.18 起提供 Intel 与 Apple Silicon 通用包 `NotiHeader-v<版本>-macos-universal.zip`，最低 macOS 14.0。** 已在 GitHub 的 macOS Sequoia 15.8.3 双架构运行器通过原生启动、提醒 IPC、统计与重启测试。macOS 14 及不同型号实体机仍待运行验收。旧版 v0.1.17 仅含 arm64。
+- 默认公共包采用 ad-hoc 签名。「检查更新」提供与版本匹配的通用包下载入口或 GitHub Release 页面，下载后手动替换应用。应用内自动安装及权限继承依赖独立配置的受信签名与 Sparkle 渠道。
 - **Swift 6.0+**（仅需系统 Command Line Tools，无需完整 Xcode）
 
 ### 构建与运行

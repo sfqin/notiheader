@@ -1484,7 +1484,7 @@ private struct ReportingSettingsPageView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(L("自动检查更新", "Auto-Check Updates", lang: lang))
                                         .font(.system(size: 13, weight: .medium))
-                                    Text(L("启动时静默检查版本；此版本不下载安装更新", "Check on launch; this build does not download or install updates", lang: lang))
+                                    Text(L("启动时仅检查版本；下载后须手动安装", "Checks on launch; downloaded updates must be installed manually", lang: lang))
                                         .font(.system(size: 11))
                                         .foregroundStyle(BentoTheme.textTertiary)
                                 }
@@ -1511,6 +1511,12 @@ private struct ReportingSettingsPageView: View {
                         .disabled(appState.isCheckingUpdate)
 
                         if let rel = appState.latestRelease {
+                            if !appState.usesTrustedUpdater, let download = rel.downloadURL {
+                                Button(L("下载通用 ZIP（手动安装）", "Download Universal ZIP (manual install)", lang: lang)) {
+                                    NSWorkspace.shared.open(download)
+                                }
+                                .buttonStyle(.bordered)
+                            }
                             Button(L("查看发布说明 v\(rel.version)", "Release Notes v\(rel.version)", lang: lang)) {
                                 NSWorkspace.shared.open(rel.pageURL)
                             }

@@ -67,7 +67,8 @@ https://github.com/user-attachments/assets/aec6db07-5125-4f5f-b722-56511ac5a197
 
 ## 🚀 Quick Start
 
-- **GitHub v0.1.17 binary: Apple silicon (arm64), macOS 14.0+.** The source has been cross-compiled for Intel, but not tested on Intel hardware. This release has no Intel or universal binary. The public build includes no private signing identity, local update feed, or installed Doubao plugin, and does not promise permission inheritance across Macs.
+- **Starting with v0.1.18, one `NotiHeader-v<version>-macos-universal.zip` supports Intel and Apple silicon, with a macOS 14.0 deployment target.** Native startup, notification IPC, usage persistence and restart passed on both GitHub macOS Sequoia 15.8.3 runner architectures. Runtime testing on macOS 14 and other physical Mac models is pending. The older v0.1.17 ZIP is arm64-only.
+- The default public build is ad-hoc signed. Check for Updates offers a version-matched Universal download or GitHub release page for manual replacement. In-app installation and permission continuity depend on a separately configured trusted signing identity and Sparkle channel.
 - **Swift 6.0+** (Command Line Tools is sufficient)
 
 ```bash
