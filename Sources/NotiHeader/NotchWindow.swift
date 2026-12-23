@@ -196,7 +196,9 @@ final class NotchController: ObservableObject {
     }
 
     private func hasRichContext(_ ctx: LaunchContext) -> Bool {
-        ctx.tty != nil
+        ctx.orcaTerminalHandle != nil
+            || ctx.orcaSessionID != nil
+            || ctx.tty != nil
             || !ctx.hostAppPaths.isEmpty
             || (ctx.bundleID?.isEmpty == false)
             || (ctx.termProgram?.isEmpty == false)

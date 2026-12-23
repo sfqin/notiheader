@@ -1165,8 +1165,8 @@ private struct NotificationsSettingsPageView: View {
                                        detail: L("若未列出，先添加 NotiHeader，再点右侧 ⓘ。",
                                                  "Add NotiHeader if it isn’t listed, then click ⓘ.", lang: lang))
                         permissionStep(3, title: L("添加目标应用", "Add the target apps", lang: lang),
-                                       detail: L("只添加需要精准定位的 Antigravity 或千问，设为「始终」。",
-                                                 "Add only the Antigravity or Qianwen app you need and choose At Any Time.", lang: lang))
+                                       detail: L("只添加需要精准定位的 Antigravity、千问或 Orca，设为「始终」。",
+                                                 "Add only the Antigravity, Qianwen or Orca app you need and choose At Any Time.", lang: lang))
                         Text(L("已有授权自动识别，未授权仍可接收提醒并打开来源应用。",
                                "Existing permissions apply automatically. Without permission, alerts still open the source app.", lang: lang))
                             .font(.system(size: 11.5))

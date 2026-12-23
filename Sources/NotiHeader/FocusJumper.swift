@@ -71,6 +71,41 @@ enum FocusJumper {
             return !frontHidden && hasVisibleOnScreenWindow(pid: frontPID)
         }()
 
+        // Handled before foreground no-op.
+        if let target, target.bundleID == ProcessTree.orcaBundleID, ctx.remoteOrigin != true,
+           AXSidebarNavigator.current(token) {
+            if let handle = ctx.orcaTerminalHandle,
+               ProcessTree.orcaTerminalHandle(in: ["ORCA_TERMINAL_HANDLE": handle]) != nil,
+               let process = orcaProcess(target, ["terminal", "switch", "--environment", "local", "--terminal", handle, "--json"]) {
+                let timeout = DispatchWorkItem {
+                    if process.isRunning { process.terminate() }
+                }
+                process.terminationHandler = { result in
+                    timeout.cancel()
+                    Log.info("OrcaRoute stage=terminal status=\(result.terminationStatus)")
+                    guard AXSidebarNavigator.current(token), !alreadyFrontVisible else { return }
+                    activateApp(at: target.url, bundleID: target.bundleID)
+                }
+                do {
+                    try process.run()
+                    workQueue.asyncAfter(deadline: .now() + 5, execute: timeout)
+                    return
+                } catch {
+                    timeout.cancel()
+                    // Command unavailable: ordinary source activation below.
+                }
+            } else if let raw = ctx.orcaSessionID,
+                      let sessionID = ProcessTree.orcaSessionID(in: ["ORCA_AGENT_SESSION_ID": raw]) {
+                // Raise Orca right away; the chat follows once the CLI has located it.
+                if !alreadyFrontVisible { activateApp(at: target.url, bundleID: target.bundleID) }
+                let result = openOrcaChat(target, sessionID: sessionID, token: token) { tab in
+                    Log.info("OrcaRoute stage=tab result=\(tab)")
+                }
+                Log.info("OrcaRoute stage=session result=\(result)")
+                return
+            }
+        }
+
         if let target, let bid = target.bundleID,
            let url = LaunchRouting.nativeURL(agent: notification.agentID, target: bid, id: notification.sessionID, context: ctx, hostBundle: hostBundle,
                 localSession: { LaunchRouting.localSessionExists(agent: $0, id: $1, context: ctx) },
@@ -145,6 +180,54 @@ enum FocusJumper {
         }
 
         Log.info("FocusJumper: could not locate target app for \(notification.agentID)")
+    }
+
+    // MARK: - Orca CLI
+
+    /// Use only the installed source application's bundled CLI, never a path supplied by the notification.
+    private static func orcaProcess(_ target: TargetApp, _ arguments: [String]) -> Process? {
+        let cli = target.url.appendingPathComponent("Contents/Resources/bin/orca")
+        guard FileManager.default.isExecutableFile(atPath: cli.path),
+              cli.resolvingSymlinksInPath().path.hasPrefix(target.url.resolvingSymlinksInPath().path + "/") else { return nil }
+        let process = Process()
+        process.executableURL = cli
+        process.arguments = arguments
+        // Don't inherit remote runtime selection or untrusted executable lookup.
+        var env = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("ORCA_") }
+        env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
+        process.environment = env
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        return process
+    }
+
+    /// Runs the CLI to completion and returns its stdout, or nil if it failed or took over 5 seconds.
+    private static func runOrca(_ target: TargetApp, _ arguments: [String]) -> Data? {
+        guard let process = orcaProcess(target, arguments) else { return nil }
+        let output = Pipe()
+        process.standardOutput = output
+        let timeout = DispatchWorkItem {
+            if process.isRunning { process.terminate() }
+        }
+        do { try process.run() } catch { return nil }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: timeout)
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        timeout.cancel()
+        return process.terminationStatus == 0 ? data : nil
+    }
+
+    private static func openOrcaChat(_ target: TargetApp, sessionID: String, token: UUID,
+                                     onTab: @escaping (String) -> Void) -> String {
+        guard let located = runOrca(target, OrcaRouting.locateArguments(sessionID: sessionID)) else { return "locateFailed" }
+        guard let arguments = OrcaRouting.openArguments(sessionID: sessionID, located: located) else { return "notOpenable" }
+        guard AXSidebarNavigator.current(token) else { return "superseded" }
+        let route = arguments[0]
+        guard runOrca(target, arguments) != nil else { return "\(route)Failed" }
+        if let title = OrcaRouting.tabTitle(sessionID: sessionID, located: located) {
+            AXSidebarNavigator.selectOrcaTab(title: title, token: token, report: onTab)
+        }
+        return "\(route)Requested"
     }
 
     // MARK: - Target resolution & reliable macOS 14+ activation

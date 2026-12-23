@@ -236,13 +236,17 @@ func runNotify(_ args: [String]) {
         fputs("用法: nh notify [--agent <id>] [--kind completed|attention|error|info] --message <内容>\n", stderr)
         exit(2)
     }
-    let ctx = ProcessTree.captureContext(cwd: parsed.options["--project"])
+    var ctx = ProcessTree.captureContext(cwd: parsed.options["--project"])
+    if ProcessTree.isOrcaHost(ctx) {
+        ctx.orcaTerminalHandle = ProcessTree.orcaTerminalHandle(in: ProcessInfo.processInfo.environment)
+    }
     let env = HookEnvelope(
         agent: agent,
         event: "manual",
         kind: kind,
         title: parsed.options["--title"],
         message: msg,
+        sessionID: ctx.orcaTerminalHandle.map { "orca-terminal:" + $0 },
         context: ctx
     )
     if LocalClient.post(path: "/v1/event", body: env, timeout: 1.5) {

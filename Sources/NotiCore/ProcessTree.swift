@@ -48,6 +48,35 @@ public enum ProcessTree {
         return out
     }
 
+    public static let orcaBundleID = "com.stablyai.orca"
+
+    public static func isOrcaHost(_ ctx: LaunchContext) -> Bool {
+        ctx.bundleID == orcaBundleID
+            || ctx.hostAppPaths.contains(where: { ($0 as NSString).lastPathComponent == "Orca.app" })
+    }
+
+    /// Orca exports the remote-selection variables as empty strings for local sessions.
+    private static func isLocalOrca(_ env: [String: String]) -> Bool {
+        env["SSH_CONNECTION"] == nil && env["SSH_TTY"] == nil
+            && (env["ORCA_PAIRING_CODE"] ?? "").isEmpty
+            && ["", "local"].contains(env["ORCA_ENVIRONMENT"] ?? "")
+    }
+
+    /// Only accept the documented, local runtime-issued terminal ID form.
+    public static func orcaTerminalHandle(in env: [String: String]) -> String? {
+        guard isLocalOrca(env),
+              let handle = env["ORCA_TERMINAL_HANDLE"], handle.hasPrefix("term_"),
+              handle.utf8.count == 41, UUID(uuidString: String(handle.dropFirst(5))) != nil else { return nil }
+        return handle
+    }
+
+    /// The Orca chat that owns this process, when it runs on this machine's own Orca.
+    public static func orcaSessionID(in env: [String: String]) -> String? {
+        guard isLocalOrca(env), let id = env["ORCA_AGENT_SESSION_ID"],
+              id.utf8.count == 36, let uuid = UUID(uuidString: id) else { return nil }
+        return uuid.uuidString.lowercased()
+    }
+
     /// Captures the launch context of the current process.
     public static func captureContext(cwd: String? = nil) -> LaunchContext {
         let env = ProcessInfo.processInfo.environment
@@ -60,6 +89,7 @@ public enum ProcessTree {
         ctx.tmuxPane = env["TMUX_PANE"]
         if env["SSH_CONNECTION"] != nil || env["SSH_TTY"] != nil { ctx.remoteOrigin = true }
         ctx.ancestry = ancestry()
+        ctx.orcaSessionID = orcaSessionID(in: env)
         // First ancestor with a controlling terminal.
         if isatty(STDIN_FILENO) != 0, let t = ttyname(STDIN_FILENO) {
             ctx.tty = String(cString: t)

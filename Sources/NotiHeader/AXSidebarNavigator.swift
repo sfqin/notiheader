@@ -33,10 +33,12 @@ enum AXSidebarNavigator {
 
     /// No prompt-capable entrypoint and no global fallback. A missing runtime
     /// symbol means unknown, never trusted (even if the app has legacy global AX).
-    static func allowsAccess(to target: Target) -> Bool? {
+    static func allowsAccess(to target: Target) -> Bool? { allowsAccess(toBundleID: target.rawValue) }
+
+    private static func allowsAccess(toBundleID bundleID: String) -> Bool? {
         guard let key = targetOptionKey else { return nil }
         let options: [String: Any] = [
-            key: target.rawValue,
+            key: bundleID,
             kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: kCFBooleanFalse!
         ]
         return AXIsProcessTrustedWithOptions(options as CFDictionary)
@@ -82,17 +84,19 @@ enum AXSidebarNavigator {
         NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
     }
 
-    private static func permits(pid: pid_t, target: Target) -> Bool {
-        NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == target.rawValue
+    private static func permits(pid: pid_t, target: Target) -> Bool { permits(pid: pid, bundleID: target.rawValue) }
+
+    private static func permits(pid: pid_t, bundleID: String) -> Bool {
+        NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == bundleID
             && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
-            && allowsAccess(to: target) == true
+            && allowsAccess(toBundleID: bundleID) == true
     }
 
     /// Return true only for a verified app that newly enabled its Chromium AX
     /// tree. Never prime sibling or unrelated apps as a side effect of polling.
     @discardableResult
-    private static func prime(pid: pid_t, target: Target) -> Bool {
-        guard permits(pid: pid, target: target) else { return false }
+    private static func prime(pid: pid_t, bundleID: String) -> Bool {
+        guard permits(pid: pid, bundleID: bundleID) else { return false }
         let appEl = AXUIElementCreateApplication(pid)
         let manual = AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue)
         let enhanced = AXUIElementSetAttributeValue(appEl, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
@@ -136,7 +140,7 @@ enum AXSidebarNavigator {
         let officialDoubao = target == .doubao && title.isEmpty
         // No enhancement setters or repeated retries after the OS refuses an
         // AX request for a renderer node on the officially keyed route.
-        if !officialDoubao && pass == 0 && prime(pid:pid,target:target) { retry("treePrimed"); return }
+        if !officialDoubao && pass == 0 && prime(pid:pid,bundleID:target.rawValue) { retry("treePrimed"); return }
         var denied = false
         guard let before = currentDocument(pid,target:target,
                   onAPIDisabled:officialDoubao ? { denied = true } : nil) else {
@@ -177,6 +181,47 @@ enum AXSidebarNavigator {
             if active != id && !final { verifyLanding(pid:pid,target:target,project:project,id:id,token:token,final:true); return }
             let result = active == id ? "exactDocument" : (active == nil ? "unknownDocument" : "differentDocument")
             Log.info("SidebarRoute target=\(target.agentID) click=\(token.uuidString.prefix(8)) stage=landing result=\(result)")
+        }
+    }
+
+    // MARK: - Orca tabs
+
+    /// Presses the tab of one chat in the Orca workspace on screen. Does nothing unless exactly one tab
+    /// has that title. Retries while Orca comes forward, switches workspace and builds its AX tree.
+    static func selectOrcaTab(title: String, token: UUID, pass: Int = 0, report: @escaping (String) -> Void) {
+        routeQueue.asyncAfter(deadline: .now() + 0.35) {
+            guard current(token) else { report("superseded"); return }
+            let bundleID = ProcessTree.orcaBundleID
+            guard allowsAccess(toBundleID: bundleID) == true else { report("notPermitted"); return }
+            func retry(_ reason: String) {
+                guard pass < 5 else { report(reason); return }
+                selectOrcaTab(title: title, token: token, pass: pass + 1, report: report)
+            }
+            guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                  permits(pid: pid, bundleID: bundleID) else { retry("notFront"); return }
+            if prime(pid: pid, bundleID: bundleID) { retry("treePrimed"); return }
+            let app = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(app, 0.35)
+            guard let window = focusedOrMainWindow(of: app), let bounds = frame(of: window) else { retry("noWindow"); return }
+            // Tab strips sit in the title bar row; skipping everything below keeps long chats out of the walk.
+            let titleBar = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: 60)
+            var tabs = 0, matches: [AXUIElement] = []
+            let complete = boundedWalk(window, limit: 3000, depthLimit: 72, seconds: 2.5) { el, _, _ in
+                if let f = frame(of: el), !f.isEmpty, !f.intersects(titleBar) { return .prune }
+                guard stringAttr(el, kAXRoleDescriptionAttribute) == "sortable" else { return .descend }
+                tabs += 1
+                let names = [kAXTitleAttribute, kAXDescriptionAttribute].compactMap { stringAttr(el, $0) }
+                if names.contains(where: { OrcaRouting.isTab(named: $0, titled: title) }) { matches.append(el) }
+                return .prune
+            }
+            guard complete, matches.count == 1 else {
+                let reason = "noUniqueTab tabs=\(tabs) matches=\(matches.count) complete=\(complete)"
+                if matches.count > 1 { report(reason) } else { retry(reason) }
+                return
+            }
+            guard current(token), permits(pid: pid, bundleID: bundleID) else { report("superseded"); return }
+            let error = AXUIElementPerformAction(matches[0], kAXPressAction as CFString)
+            report(error == .success ? "pressed" : "pressFailed_\(error.rawValue)")
         }
     }
 

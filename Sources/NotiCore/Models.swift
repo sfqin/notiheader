@@ -21,6 +21,8 @@ public struct LaunchContext: Codable, Sendable {
     public var itermSessionID: String?
     public var termSessionID: String?
     public var tmuxPane: String?
+    public var orcaTerminalHandle: String?
+    public var orcaSessionID: String?
     /// Optional, non-secret origin hints used only to refuse ambiguous native navigation.
     public var remoteOrigin: Bool?
     public var accountScope: String?
