@@ -57,7 +57,7 @@ https://github.com/user-attachments/assets/aec6db07-5125-4f5f-b722-56511ac5a197
 - **悬停历史托盘**：鼠标移至主屏顶部居中，自动展开「进行中」与「最近 5 条提醒」，支持点击跳转与一键清空。
 - **宿主图标 + 模型角标，一眼识别**：
   - 在 **Orca、Warp、iTerm2、Terminal、Cursor** 等宿主软件中运行 Agent 时，主图标显示实际使用的宿主软件，左下角叠加当前模型/工具品牌角标（Gemini / Claude / Codex / OpenCode / CodeBuddy 等）；
-  - 点击提醒优先走来源的原生入口：**iTerm2** 可请求显示已有面板，**Codex 桌面 / WorkBuddy** 可请求显示已核对的本地会话，缺少依据时仅打开来源。**Antigravity / 千问** 只使用 macOS 已授予该目标的权限，无 App 内权限开关；未授权时只打开来源。豆包工作当前只完成普通打开的实机验证；Apple Terminal 等其他宿主默认普通激活。参见[原生跳转与验收边界](docs/NATIVE-SESSION-JUMPS.md)。
+  - 点击提醒优先走来源的原生入口：**iTerm2** 可请求显示已有面板，**Codex 桌面 / WorkBuddy** 可请求显示已核对的本地会话，**Orca** 可通过自带 CLI 定位本地聊天/工作区与内置终端，缺少依据时仅打开来源。**Antigravity / 千问 / Orca（同工作区多标签）** 只使用 macOS 已授予该目标的权限，无 App 内权限开关；未授权时只打开来源或停在工作区上次标签。豆包工作当前只完成普通打开的实机验证；Apple Terminal 等其他宿主默认普通激活。参见[原生跳转与验收边界](docs/NATIVE-SESSION-JUMPS.md)。
 
 ---
 

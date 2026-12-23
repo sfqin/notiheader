@@ -2,6 +2,13 @@
 
 All notable changes to NotiHeader will be documented in this file.
 
+## v0.1.22 (build 36)
+
+- 新增 **Orca 聊天精准跳转**：点击 Orca 内触发的提醒时，通过 Orca 自带 CLI 按本地会话 ID 定位；机器人聊天直接打开，仓库工作区自动切换到目标工作区。
+- 新增 **Orca 多标签页精准定位**：同一工作区打开多个聊天标签时，授予 Orca 分应用辅助功能许可后自动按标题点中对应标签（跨语言匹配且严格避免重名误点）；未授权或标签不唯一时保守停在工作区当前标签。
+- 新增 **Orca 终端定位**：在 Orca 内置终端中通过 `nh notify` 触发的本地提醒，点击时可直接切换至原终端。
+- 更新设置页中英文精准跳转权限指引，加入 Orca 配置说明。
+
 ## v0.1.18 (build 32)
 
 - Compile and merge both native slices of the app and bundled `nh` before signing. Require macOS 14.0, check all nested native components, and verify the archived bundle.
