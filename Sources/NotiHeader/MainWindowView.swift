@@ -999,6 +999,21 @@ private struct BreakdownRowCard: View {
         return row.key
     }
 
+    private var shouldShowParentTooltip: Bool {
+        isParentNameTruncated || parentTooltipSubtitle != nil
+    }
+
+    private var parentTooltipBubbleTitle: String {
+        if !isParentNameTruncated, let path = parentTooltipSubtitle {
+            return path
+        }
+        return parentTooltipTitle
+    }
+
+    private var parentTooltipBubbleSubtitle: String? {
+        isParentNameTruncated ? parentTooltipSubtitle : nil
+    }
+
     private var modelBadgeText: String {
         lang == .en ? "\(models.count) \(models.count == 1 ? "model" : "models")" : "\(models.count) 模型"
     }
@@ -1052,9 +1067,11 @@ private struct BreakdownRowCard: View {
                 }
             }
             .overlay(alignment: .topLeading) {
-                if hoveredTooltipID == parentTooltipID && isParentNameTruncated {
-                    FullNameTooltipBubble(title: parentTooltipTitle, subtitle: parentTooltipSubtitle)
-                        .offset(x: isExpandable ? 24 : 18, y: parentTooltipSubtitle == nil ? -30 : -44)
+                if hoveredTooltipID == parentTooltipID && shouldShowParentTooltip {
+                    FullNameTooltipBubble(title: parentTooltipBubbleTitle, subtitle: parentTooltipBubbleSubtitle)
+                        .padding(.leading, isExpandable ? 24 : 18)
+                        .padding(.bottom, 6)
+                        .alignmentGuide(.top) { d in d[.bottom] }
                         .allowsHitTesting(false)
                 }
             }
@@ -1119,10 +1136,6 @@ private struct BreakdownRowCard: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .layoutPriority(1)
-                    .help(parentTooltipSubtitle.map { "\(parentTooltipTitle)\n\($0)" } ?? parentTooltipTitle)
-                    .onHover { hovering in
-                        onHoverTooltipChange(parentTooltipID, hovering)
-                    }
 
                 if isExpandable {
                     Text(modelBadgeText)
@@ -1137,6 +1150,11 @@ private struct BreakdownRowCard: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .help(parentTooltipSubtitle.map { "\(parentTooltipTitle)\n\($0)" } ?? parentTooltipTitle)
+            .onHover { hovering in
+                onHoverTooltipChange(parentTooltipID, hovering)
+            }
 
             Text(TokenFormat.compact(row.totals.input))
                 .font(.system(size: 11.5, design: .monospaced))
@@ -1258,7 +1276,9 @@ private struct BreakdownRowCard: View {
         .overlay(alignment: .topLeading) {
             if hoveredTooltipID == subTooltipID && isModelNameTruncated(modelName) {
                 FullNameTooltipBubble(title: modelName, subtitle: nil)
-                    .offset(x: 24, y: -30)
+                    .padding(.leading, 24)
+                    .padding(.bottom, 6)
+                    .alignmentGuide(.top) { d in d[.bottom] }
                     .allowsHitTesting(false)
             }
         }
@@ -1280,12 +1300,12 @@ private struct FullNameTooltipBubble: View {
             Text(title)
                 .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                 .foregroundStyle(.white)
-                .fixedSize(horizontal: true, vertical: false)
+                .fixedSize(horizontal: false, vertical: true)
             if let subtitle, !subtitle.isEmpty {
                 Text(subtitle)
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(BentoTheme.textSecondary)
-                    .fixedSize(horizontal: true, vertical: false)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.horizontal, 9)
