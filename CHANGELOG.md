@@ -2,6 +2,20 @@
 
 All notable changes to NotiHeader will be documented in this file.
 
+## v0.1.25 (build 39)
+
+### 中文说明
+- 新增 **按项目明细悬停绝对路径提示**：在「按项目明细」中，鼠标移至任意项目名称区域即可立即弹出置顶浮窗显示该项目**绝对路径**（名称未截断时单行展示路径，截断时双行展示「完整项目名 + 绝对路径」）。
+- 优化浮窗定位逻辑：基于行顶部动态对齐（`6pt` 间距）并支持超长路径自动换行，避免遮挡文字或溢出。
+- 更新中英文 README，补充图表固定图例配色、项目 2 级模型明细与悬停绝对路径提示说明。
+- 优化 GitHub Release 发布流水线：自动提取 `CHANGELOG.md` 对应版本的中英文双语说明作为 Release 正文。
+
+### English
+- **Project absolute-path hover tooltip**: In the Project Breakdown table, hovering over any project name immediately shows a top-layered tooltip with the project's **absolute path** (single-line path when untruncated, or full project name + absolute path when truncated).
+- **Improved tooltip placement**: Dynamically anchored `6pt` above the row with wrapping support for long paths so bubbles never overlap row text or clip awkwardly.
+- **Updated bilingual README**: Documented deterministic chart legend order/colors, click-to-expand 2-level project → model breakdown, and project absolute-path hover tooltips in both `README.md` and `README.en.md`.
+- **Automated bilingual GitHub Release notes**: Updated `.github/workflows/release.yml` to extract the matching version section from `CHANGELOG.md` as the Release body.
+
 ## v0.1.24 (build 38)
 
 - 优化 **按项目明细表格布局与悬停全称展示**：收紧右侧数字列宽为项目名与模型名腾出充足展示空间，减少常规名称被省略截断；当名称过长发生截断时，鼠标悬停立即弹出置顶全称浮窗（项目同时展示完整路径）。

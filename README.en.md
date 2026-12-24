@@ -32,7 +32,8 @@ https://github.com/user-attachments/assets/aec6db07-5125-4f5f-b722-56511ac5a197
 - **Unified Dark Bento Dashboard**: Token analytics and settings live in one unified window with a collapsible sidebar and instant **Chinese / English** switching. Closing the window hides the Dock icon while keeping the menu bar and notch overlay running.
 - **Multi-Dimensional Insights**:
   - Switch across **Today (hourly) / Daily / Monthly / All** ranges with interactive hover tooltips on Swift Charts bars;
-  - Group by **Agent / Model / Project** with input/output/cache hit rate and share breakdowns;
+  - Group by **Agent / Model / Project** with input/output/cache hit rate and share breakdowns; chart legend order and colors are locked by total usage to match the table below;
+  - **2-Level Project → Model Breakdown & Path Tooltips**: Click any project row under Project Breakdown to expand its per-model usage sorted from highest to lowest; hover over a project to reveal its **absolute path** tooltip (plus the full name when truncated; truncated model names also show full names on hover);
   - **Smart Project Attribution**: Unifies unknown/temp paths and attributes Claude Code subagents, OpenCode child sessions, and linked Git worktrees back to the parent repository;
   - Menu bar displays today's live token total with automatic midnight rollups.
 - **Local-First with Optional Remote Sync**: 100% local by default; optionally configure an HTTPS endpoint in Settings to sync hourly aggregated buckets (project paths anonymized to basenames by default).
