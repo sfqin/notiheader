@@ -100,3 +100,135 @@ public enum TokenFormat {
         return f.string(from: NSNumber(value: n)) ?? "\(n)"
     }
 }
+
+public struct ChartSeriesDescriptor: Sendable, Hashable, Identifiable {
+    public let key: String
+    public let label: String
+    public let breakdownIndex: Int?
+    public var id: String { key }
+
+    public init(key: String, label: String, breakdownIndex: Int?) {
+        self.key = key
+        self.label = label
+        self.breakdownIndex = breakdownIndex
+    }
+}
+
+public struct ChartPointData: Sendable, Hashable, Identifiable {
+    public let id: String
+    public let bucket: Date
+    public let seriesKey: String
+    public let displayKey: String
+    public let tokens: Int64
+
+    public init(id: String, bucket: Date, seriesKey: String, displayKey: String, tokens: Int64) {
+        self.id = id
+        self.bucket = bucket
+        self.seriesKey = seriesKey
+        self.displayKey = displayKey
+        self.tokens = tokens
+    }
+}
+
+public enum ChartSeriesBuilder {
+    public static let otherKey = "__other__"
+
+    public struct Result: Sendable, Equatable {
+        public let series: [ChartSeriesDescriptor]
+        public let points: [ChartPointData]
+    }
+
+    /// Aggregates time-series points into top-N series + optional "other" bucket with a
+    /// deterministic legend order (matching `breakdown` order, with "other" last)
+    /// and deterministic point ordering inside every time bucket.
+    public static func build(
+        breakdown: [BreakdownRow],
+        rawSeries: [SeriesPoint],
+        topLimit: Int = 6,
+        otherLabel: String,
+        labelForKey: (String) -> String,
+        disambiguatedLabelForKey: ((String) -> String)? = nil
+    ) -> Result {
+        let topRows = Array(breakdown.prefix(topLimit))
+        let topKeys = Set(topRows.map(\.key))
+
+        struct BucketSeriesKey: Hashable {
+            let bucket: Date
+            let seriesKey: String
+        }
+
+        var merged: [BucketSeriesKey: Int64] = [:]
+        for p in rawSeries {
+            let bucketKey = topKeys.contains(p.key) ? p.key : otherKey
+            merged[BucketSeriesKey(bucket: p.bucketStart, seriesKey: bucketKey), default: 0] += p.totals.total
+        }
+
+        let activeKeys = Set(merged.compactMap { $0.value > 0 ? $0.key.seriesKey : nil })
+        var orderedEntries: [(key: String, breakdownIndex: Int?)] = []
+        for (idx, row) in topRows.enumerated() where activeKeys.contains(row.key) {
+            orderedEntries.append((key: row.key, breakdownIndex: idx))
+        }
+        if activeKeys.contains(otherKey) {
+            orderedEntries.append((key: otherKey, breakdownIndex: nil))
+        }
+
+        // Compute unique display labels so Swift Charts foregroundStyle(by:) and
+        // chartForegroundStyleScale(domain:range:) never collide.
+        var baseLabels: [String: String] = [:]
+        var baseCounts: [String: Int] = [:]
+        for entry in orderedEntries {
+            let rawLabel = entry.key == otherKey ? otherLabel : labelForKey(entry.key)
+            baseLabels[entry.key] = rawLabel
+            baseCounts[rawLabel, default: 0] += 1
+        }
+
+        var usedLabels = Set<String>()
+        var finalLabels: [String: String] = [:]
+        var series: [ChartSeriesDescriptor] = []
+        series.reserveCapacity(orderedEntries.count)
+
+        for entry in orderedEntries {
+            var candidate = baseLabels[entry.key] ?? otherLabel
+            if (baseCounts[candidate] ?? 0) > 1, entry.key != otherKey, let disambiguate = disambiguatedLabelForKey {
+                let alt = disambiguate(entry.key)
+                if !alt.isEmpty { candidate = alt }
+            }
+            if usedLabels.contains(candidate) {
+                var suffix = 2
+                while usedLabels.contains("\(candidate) (\(suffix))") {
+                    suffix += 1
+                }
+                candidate = "\(candidate) (\(suffix))"
+            }
+            usedLabels.insert(candidate)
+            finalLabels[entry.key] = candidate
+            series.append(ChartSeriesDescriptor(key: entry.key, label: candidate, breakdownIndex: entry.breakdownIndex))
+        }
+
+        let seriesRank = Dictionary(uniqueKeysWithValues: series.enumerated().map { ($0.element.key, $0.offset) })
+
+        let points = merged
+            .filter { $0.value > 0 }
+            .sorted { a, b in
+                if a.key.bucket != b.key.bucket { return a.key.bucket < b.key.bucket }
+                let ra = seriesRank[a.key.seriesKey] ?? Int.max
+                let rb = seriesRank[b.key.seriesKey] ?? Int.max
+                if ra != rb { return ra < rb }
+                return a.key.seriesKey < b.key.seriesKey
+            }
+            .map { pair in
+                let bucket = pair.key.bucket
+                let key = pair.key.seriesKey
+                let label = finalLabels[key] ?? otherLabel
+                return ChartPointData(
+                    id: "\(bucket.timeIntervalSince1970)|\(key)",
+                    bucket: bucket,
+                    seriesKey: key,
+                    displayKey: label,
+                    tokens: pair.value
+                )
+            }
+
+        return Result(series: series, points: points)
+    }
+}

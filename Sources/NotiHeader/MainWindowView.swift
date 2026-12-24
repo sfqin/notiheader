@@ -464,6 +464,8 @@ private struct DashboardPageView: View {
                         .frame(height: 195)
                     } else {
                         let unit = chartUnit
+                        let seriesDomain = vm.chartSeries.map(\.label)
+                        let seriesColors = vm.chartSeries.map { paletteColor(for: $0.key, breakdownIndex: $0.breakdownIndex) }
                         ZStack(alignment: .topLeading) {
                             Chart {
                                 ForEach(vm.chartPoints) { item in
@@ -481,6 +483,7 @@ private struct DashboardPageView: View {
                                         .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                                 }
                             }
+                            .chartForegroundStyleScale(domain: seriesDomain, range: seriesColors)
                             .chartXScale(domain: vm.rangeStart...vm.rangeEnd)
                             .chartXAxis {
                                 switch vm.period {
@@ -582,6 +585,11 @@ private struct DashboardPageView: View {
                             .padding(.vertical, 2)
                             .background(Capsule().fill(BentoTheme.accentBlue.opacity(0.16)))
                         Spacer()
+                        if vm.groupBy == .project && !vm.breakdown.isEmpty {
+                            Text(L("点击项目展开模型消耗明细", "Click a project to view model breakdown", lang: lang))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(BentoTheme.textTertiary)
+                        }
                     }
 
                     if vm.breakdown.isEmpty {
@@ -609,7 +617,26 @@ private struct DashboardPageView: View {
 
                         VStack(spacing: 4) {
                             ForEach(Array(vm.breakdown.enumerated()), id: \.element.id) { idx, row in
-                                breakdownRowView(row, index: idx)
+                                BreakdownRowCard(
+                                    row: row,
+                                    totalTokens: vm.totals.total,
+                                    groupBy: vm.groupBy,
+                                    displayName: vm.displayName(for: row.key),
+                                    dotColor: paletteColor(for: row.key, breakdownIndex: idx),
+                                    agentSpec: vm.groupBy == .agent ? appState.registry.display(row.key) : nil,
+                                    lang: lang,
+                                    models: vm.groupBy == .project ? vm.models(forProject: row.key) : [],
+                                    isExpanded: vm.groupBy == .project && vm.expandedProjects.contains(row.key),
+                                    isHovered: vm.groupBy == .project && vm.hoveredProjectKey == row.key,
+                                    onHoverChange: vm.groupBy == .project ? { hovering in
+                                        if hovering {
+                                            vm.hoveredProjectKey = row.key
+                                        } else if vm.hoveredProjectKey == row.key {
+                                            vm.hoveredProjectKey = nil
+                                        }
+                                    } : nil,
+                                    onToggleExpand: vm.groupBy == .project ? { vm.toggleProjectExpanded(row.key) } : nil
+                                )
                             }
                         }
                     }
@@ -754,64 +781,22 @@ private struct DashboardPageView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func breakdownRowView(_ row: BreakdownRow, index: Int) -> some View {
-        let share = vm.totals.total > 0 ? Double(row.totals.total) / Double(vm.totals.total) : 0
-        let dotColor: Color = {
-            if row.key.isEmpty { return BentoTheme.textTertiary }
-            if vm.groupBy == .agent {
-                return Color(hex: appState.registry.display(row.key).color ?? "#2B7FFF")
-            }
-            return BentoTheme.rowPalette[index % BentoTheme.rowPalette.count]
-        }()
-        return HStack(spacing: 10) {
-            HStack(spacing: 8) {
-                if vm.groupBy == .agent {
-                    AgentBrandIconView(spec: appState.registry.display(row.key), size: 20)
-                } else {
-                    Circle().fill(dotColor).frame(width: 8, height: 8)
-                }
-                Text(vm.displayName(for: row.key))
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(BentoTheme.textPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(row.key)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            Text(TokenFormat.compact(row.totals.input))
-                .font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(BentoTheme.textSecondary)
-                .frame(width: 72, alignment: .trailing)
-
-            Text(TokenFormat.compact(row.totals.output))
-                .font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(BentoTheme.textSecondary)
-                .frame(width: 72, alignment: .trailing)
-
-            Text(TokenFormat.compact(row.totals.cacheRead))
-                .font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(BentoTheme.textSecondary)
-                .frame(width: 78, alignment: .trailing)
-
-            Text("\(row.totals.calls)")
-                .font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(BentoTheme.textTertiary)
-                .frame(width: 56, alignment: .trailing)
-
-            Text(TokenFormat.compact(row.totals.total))
-                .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                .foregroundStyle(BentoTheme.textPrimary)
-                .frame(width: 80, alignment: .trailing)
-
-            Text(shareText(share))
-                .font(.system(size: 11.5, design: .monospaced))
-                .foregroundStyle(BentoTheme.accentBlue)
-                .frame(width: 52, alignment: .trailing)
+    private func paletteColor(for key: String, breakdownIndex: Int?) -> Color {
+        if key == ChartSeriesBuilder.otherKey {
+            return Color(hex: "#6B7280")
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.03)))
+        if key.isEmpty {
+            return BentoTheme.textTertiary
+        }
+        let idx = breakdownIndex ?? 0
+        return BentoTheme.rowPalette[idx % BentoTheme.rowPalette.count]
+    }
+
+    private func seriesColor(for seriesKey: String) -> Color {
+        if let desc = vm.chartSeries.first(where: { $0.key == seriesKey }) {
+            return paletteColor(for: desc.key, breakdownIndex: desc.breakdownIndex)
+        }
+        return paletteColor(for: seriesKey, breakdownIndex: nil)
     }
 
     private var chartTitle: String {
@@ -848,7 +833,10 @@ private struct DashboardPageView: View {
     private func itemsForBucket(_ bucket: Date) -> [StatsViewModel.ChartItem] {
         vm.chartPoints
             .filter { $0.bucket == bucket }
-            .sorted { $0.tokens > $1.tokens }
+            .sorted { a, b in
+                if a.tokens != b.tokens { return a.tokens > b.tokens }
+                return a.seriesKey < b.seriesKey
+            }
     }
 
     private func bucketLabel(_ bucket: Date) -> String {
@@ -887,8 +875,11 @@ private struct DashboardPageView: View {
                     .foregroundStyle(BentoTheme.textTertiary)
             } else {
                 Divider().overlay(Color.white.opacity(0.08))
-                ForEach(items.prefix(4)) { item in
-                    HStack(spacing: 8) {
+                ForEach(items.prefix(6)) { item in
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(seriesColor(for: item.seriesKey))
+                            .frame(width: 6, height: 6)
                         Text(item.displayKey)
                             .font(.system(size: 11))
                             .foregroundStyle(BentoTheme.textPrimary)
@@ -926,8 +917,204 @@ private struct DashboardPageView: View {
             ? String(format: "Hit %.0f%%", cacheHitRate * 100)
             : String(format: "命中率 %.0f%%", cacheHitRate * 100)
     }
+}
 
-    private func shareText(_ share: Double) -> String {
+private struct BreakdownRowCard: View {
+    let row: BreakdownRow
+    let totalTokens: Int64
+    let groupBy: GroupBy
+    let displayName: String
+    let dotColor: Color
+    let agentSpec: AgentSpec?
+    let lang: AppLanguage
+    let models: [BreakdownRow]
+    let isExpanded: Bool
+    let isHovered: Bool
+    let onHoverChange: ((Bool) -> Void)?
+    let onToggleExpand: (() -> Void)?
+
+    private var isExpandable: Bool {
+        groupBy == .project && !models.isEmpty && onToggleExpand != nil
+    }
+
+    var body: some View {
+        let share = totalTokens > 0 ? Double(row.totals.total) / Double(totalTokens) : 0
+        VStack(spacing: 0) {
+            Group {
+                if isExpandable {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            onToggleExpand?()
+                        }
+                    } label: {
+                        parentRowContent(share: share)
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hovering in
+                        onHoverChange?(hovering)
+                    }
+                } else {
+                    parentRowContent(share: share)
+                }
+            }
+
+            if isExpanded && !models.isEmpty {
+                Divider()
+                    .overlay(Color.white.opacity(0.06))
+                    .padding(.horizontal, 10)
+
+                VStack(spacing: 2) {
+                    ForEach(models) { modelRow in
+                        modelSubRow(modelRow)
+                    }
+                }
+                .padding(.vertical, 4)
+                .background(Color.black.opacity(0.16))
+            }
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(
+                    isExpanded
+                        ? Color.white.opacity(0.05)
+                        : (isHovered ? Color.white.opacity(0.065) : Color.white.opacity(0.03))
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(isExpanded ? Color.white.opacity(0.08) : Color.clear, lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func parentRowContent(share: Double) -> some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                if isExpandable {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(isExpanded || isHovered ? BentoTheme.textPrimary : BentoTheme.textTertiary)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .frame(width: 12)
+                }
+                if groupBy == .agent, let spec = agentSpec {
+                    AgentBrandIconView(spec: spec, size: 20)
+                } else {
+                    Circle().fill(dotColor).frame(width: 8, height: 8)
+                }
+                Text(displayName)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(BentoTheme.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(row.key)
+
+                if isExpandable {
+                    Text(lang == .en ? "\(models.count) \(models.count == 1 ? "model" : "models")" : "\(models.count) 模型")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(isExpanded ? BentoTheme.accentBlue : BentoTheme.textTertiary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            Capsule().fill(isExpanded ? BentoTheme.accentBlue.opacity(0.14) : Color.white.opacity(0.055))
+                        )
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Text(TokenFormat.compact(row.totals.input))
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(BentoTheme.textSecondary)
+                .frame(width: 72, alignment: .trailing)
+
+            Text(TokenFormat.compact(row.totals.output))
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(BentoTheme.textSecondary)
+                .frame(width: 72, alignment: .trailing)
+
+            Text(TokenFormat.compact(row.totals.cacheRead))
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(BentoTheme.textSecondary)
+                .frame(width: 78, alignment: .trailing)
+
+            Text("\(row.totals.calls)")
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(BentoTheme.textTertiary)
+                .frame(width: 56, alignment: .trailing)
+
+            Text(TokenFormat.compact(row.totals.total))
+                .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(BentoTheme.textPrimary)
+                .frame(width: 80, alignment: .trailing)
+
+            Text(Self.shareText(share))
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(BentoTheme.accentBlue)
+                .frame(width: 52, alignment: .trailing)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .contentShape(Rectangle())
+    }
+
+    private func modelSubRow(_ modelRow: BreakdownRow) -> some View {
+        let modelName = modelRow.key.isEmpty ? "unknown" : modelRow.key
+        let modelShare = row.totals.total > 0
+            ? Double(modelRow.totals.total) / Double(row.totals.total)
+            : 0
+        return HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Color.clear.frame(width: 12)
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(dotColor.opacity(0.5))
+                    .frame(width: 2, height: 14)
+                    .padding(.horizontal, 3)
+
+                Text(modelName)
+                    .font(.system(size: 12, weight: .regular, design: .monospaced))
+                    .foregroundStyle(BentoTheme.textPrimary.opacity(0.86))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(modelName)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Text(TokenFormat.compact(modelRow.totals.input))
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(BentoTheme.textTertiary)
+                .frame(width: 72, alignment: .trailing)
+
+            Text(TokenFormat.compact(modelRow.totals.output))
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(BentoTheme.textTertiary)
+                .frame(width: 72, alignment: .trailing)
+
+            Text(TokenFormat.compact(modelRow.totals.cacheRead))
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(BentoTheme.textTertiary)
+                .frame(width: 78, alignment: .trailing)
+
+            Text("\(modelRow.totals.calls)")
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(BentoTheme.textTertiary)
+                .frame(width: 56, alignment: .trailing)
+
+            Text(TokenFormat.compact(modelRow.totals.total))
+                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                .foregroundStyle(BentoTheme.textPrimary.opacity(0.9))
+                .frame(width: 80, alignment: .trailing)
+
+            Text(Self.shareText(modelShare))
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(BentoTheme.textSecondary)
+                .frame(width: 52, alignment: .trailing)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5.5)
+    }
+
+    private static func shareText(_ share: Double) -> String {
         let pct = share * 100
         return pct < 0.1 && share > 0 ? "<0.1%" : String(format: "%.1f%%", pct)
     }

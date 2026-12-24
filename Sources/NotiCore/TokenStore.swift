@@ -309,10 +309,29 @@ public final class TokenStore: @unchecked Sendable {
     public func breakdown(from: Date, to: Date, by group: GroupBy, filter: [GroupBy: String] = [:]) -> [BreakdownRow] {
         var rows: [BreakdownRow] = []
         let (whereSQL, args) = whereClause(from: from, to: to, filter: filter)
-        query("SELECT \(group.column), \(Self.sumColumns) FROM usage \(whereSQL) GROUP BY \(group.column) ORDER BY SUM(total) DESC", args) { s in
+        query("SELECT \(group.column), \(Self.sumColumns) FROM usage \(whereSQL) GROUP BY \(group.column) ORDER BY SUM(total) DESC, \(group.column) ASC", args) { s in
             rows.append(BreakdownRow(key: text(s, 0), totals: totals(s, from: 1)))
         }
         return rows
+    }
+
+    /// Totals grouped by `(primary, secondary)` in [from, to), with each primary group's
+    /// secondary rows sorted deterministically from largest total to smallest (tie-broken by key).
+    public func nestedBreakdown(from: Date, to: Date, by primary: GroupBy, then secondary: GroupBy) -> [String: [BreakdownRow]] {
+        var grouped: [String: [BreakdownRow]] = [:]
+        let sql = """
+        SELECT \(primary.column), \(secondary.column), \(Self.sumColumns)
+        FROM usage
+        WHERE ts >= ? AND ts < ?
+        GROUP BY \(primary.column), \(secondary.column)
+        ORDER BY \(primary.column) ASC, SUM(total) DESC, \(secondary.column) ASC
+        """
+        query(sql, [Int64(from.timeIntervalSince1970), Int64(to.timeIntervalSince1970)]) { s in
+            let pKey = text(s, 0)
+            let sKey = text(s, 1)
+            grouped[pKey, default: []].append(BreakdownRow(key: sKey, totals: totals(s, from: 2)))
+        }
+        return grouped
     }
 
     /// Time series bucketed by local hour, day, or month, split by group.
@@ -326,7 +345,7 @@ public final class TokenStore: @unchecked Sendable {
         let (whereSQL, args) = whereClause(from: from, to: to, filter: filter)
         let sql = """
         SELECT strftime('\(fmt)', ts, 'unixepoch', 'localtime') AS b, \(group.column), \(Self.sumColumns)
-        FROM usage \(whereSQL) GROUP BY b, \(group.column) ORDER BY b
+        FROM usage \(whereSQL) GROUP BY b, \(group.column) ORDER BY b ASC, \(group.column) ASC
         """
         let df = DateFormatter()
         df.locale = Locale(identifier: "en_US_POSIX"); df.timeZone = .current

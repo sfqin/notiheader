@@ -16,19 +16,17 @@ final class StatsViewModel: ObservableObject {
     }
     @Published var totals: TokenTotals = TokenTotals()
     @Published var breakdown: [BreakdownRow] = []
+    @Published var chartSeries: [ChartSeriesDescriptor] = []
     @Published var chartPoints: [ChartItem] = []
+    @Published var projectModels: [String: [BreakdownRow]] = [:]
+    @Published var expandedProjects: Set<String> = []
+    @Published var hoveredProjectKey: String?
     @Published var rangeStart: Date = Date()
     @Published var rangeEnd: Date = Date()
     @Published var hoveredBucket: Date?
     @Published var hoverPlotRatio: CGFloat = 0.5
 
-    struct ChartItem: Identifiable {
-        let id: String
-        let bucket: Date
-        let seriesKey: String
-        let displayKey: String
-        let tokens: Int64
-    }
+    typealias ChartItem = ChartPointData
 
     let appState: AppState
     private var cancellables = Set<AnyCancellable>()
@@ -60,6 +58,30 @@ final class StatsViewModel: ObservableObject {
         }
     }
 
+    func disambiguatedDisplayName(for key: String) -> String {
+        guard groupBy == .project, !key.isEmpty else { return displayName(for: key) }
+        let clean = key.hasSuffix("/") && key.count > 1 ? String(key.dropLast()) : key
+        let url = URL(fileURLWithPath: clean)
+        let parent = url.deletingLastPathComponent().lastPathComponent
+        let last = url.lastPathComponent
+        if !parent.isEmpty && parent != "/" {
+            return "\(parent)/\(last)"
+        }
+        return displayName(for: key)
+    }
+
+    func toggleProjectExpanded(_ projectKey: String) {
+        if expandedProjects.contains(projectKey) {
+            expandedProjects.remove(projectKey)
+        } else {
+            expandedProjects.insert(projectKey)
+        }
+    }
+
+    func models(forProject key: String) -> [BreakdownRow] {
+        projectModels[key] ?? []
+    }
+
     static func localizedAgentName(_ spec: AgentSpec, lang: AppLanguage) -> String {
         guard lang == .en else { return spec.name }
         switch spec.id {
@@ -75,6 +97,19 @@ final class StatsViewModel: ObservableObject {
         let rows = appState.store.breakdown(from: start, to: end, by: groupBy)
         breakdown = rows
 
+        if groupBy == .project {
+            projectModels = appState.store.nestedBreakdown(from: start, to: end, by: .project, then: .model)
+            let validKeys = Set(rows.map(\.key))
+            expandedProjects.formIntersection(validKeys)
+            if let hovered = hoveredProjectKey, !validKeys.contains(hovered) {
+                hoveredProjectKey = nil
+            }
+        } else {
+            projectModels = [:]
+            expandedProjects.removeAll()
+            hoveredProjectKey = nil
+        }
+
         let rawSeries = appState.store.series(from: start, to: end, bucket: period.bucket, by: groupBy)
         if period == .all, let firstDate = rawSeries.first?.bucketStart, let lastDate = rawSeries.last?.bucketStart {
             rangeStart = firstDate
@@ -83,23 +118,16 @@ final class StatsViewModel: ObservableObject {
             rangeStart = start
             rangeEnd = end
         }
-        let topKeys = Set(rows.prefix(6).map(\.key))
-        var merged: [String: (Date, String, Int64)] = [:]
-        for p in rawSeries {
-            let bucketKey = topKeys.contains(p.key) ? p.key : "__other__"
-            let id = "\(p.bucketStart.timeIntervalSince1970)|\(bucketKey)"
-            if let existing = merged[id] {
-                merged[id] = (existing.0, existing.1, existing.2 + p.totals.total)
-            } else {
-                merged[id] = (p.bucketStart, bucketKey, p.totals.total)
-            }
-        }
         let lang = appState.config.language
-        chartPoints = merged.values
-            .sorted { $0.0 < $1.0 }
-            .map { bucket, key, value in
-                let label = key == "__other__" ? L("其他", "Other", lang: lang) : displayName(for: key)
-                return ChartItem(id: "\(bucket.timeIntervalSince1970)|\(key)", bucket: bucket, seriesKey: key, displayKey: label, tokens: value)
-            }
+        let built = ChartSeriesBuilder.build(
+            breakdown: rows,
+            rawSeries: rawSeries,
+            topLimit: 6,
+            otherLabel: L("其他", "Other", lang: lang),
+            labelForKey: { self.displayName(for: $0) },
+            disambiguatedLabelForKey: { self.disambiguatedDisplayName(for: $0) }
+        )
+        chartSeries = built.series
+        chartPoints = built.points
     }
 }

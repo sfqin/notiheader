@@ -43,6 +43,36 @@ public struct LaunchContext: Codable, Sendable {
         }
         return out
     }
+
+    /// Returns true when the `.app` bundle at `path` is NotiHeader itself or a headless
+    /// background-only CLI wrapper (`LSBackgroundOnly = true`, e.g. Claude Code's `claude.app`)
+    /// rather than a user-facing host application.
+    public static func isNonHostAppBundle(at path: String) -> Bool {
+        guard let info = Bundle(path: path)?.infoDictionary else { return false }
+        if (info["CFBundleIdentifier"] as? String) == "io.notiheader.app" {
+            return true
+        }
+        if let bg = info["LSBackgroundOnly"] as? Bool, bg {
+            return true
+        }
+        if let bgStr = info["LSBackgroundOnly"] as? String {
+            let norm = bgStr.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if norm == "1" || norm == "true" || norm == "yes" { return true }
+        }
+        if let bgNum = info["LSBackgroundOnly"] as? NSNumber, bgNum.boolValue {
+            return true
+        }
+        return false
+    }
+
+    /// The nearest user-facing host `.app` bundle in the process ancestry, skipping NotiHeader
+    /// itself and background-only CLI wrapper bundles (`LSBackgroundOnly = true`).
+    public var preferredHostAppPath: String? {
+        let fm = FileManager.default
+        return hostAppPaths.first { path in
+            fm.fileExists(atPath: path) && !Self.isNonHostAppBundle(at: path)
+        }
+    }
 }
 
 /// Kinds of notch notifications.

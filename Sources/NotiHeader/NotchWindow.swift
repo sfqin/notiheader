@@ -1109,8 +1109,9 @@ private enum AppIconCache {
         let fm = FileManager.default
         let ctx = note.context
 
-        // 1. Host app from process ancestry (e.g. Orca.app, iTerm.app, Warp.app, Cursor.app, Antigravity.app).
-        if let host = ctx.hostAppPaths.first, fm.fileExists(atPath: host) {
+        // 1. Host app from process ancestry (e.g. Orca.app, iTerm.app, Warp.app, Cursor.app, Antigravity.app),
+        //    skipping background-only CLI wrapper bundles such as Claude Code's `claude.app`.
+        if let host = ctx.preferredHostAppPath {
             let bid = Bundle(path: host)?.bundleIdentifier
             return (host, bid)
         }

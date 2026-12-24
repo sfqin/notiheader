@@ -58,8 +58,10 @@ enum FocusJumper {
         guard AXSidebarNavigator.current(token) else { return }
         let ctx = notification.context
 
-        // Prefer the actual nearest app, never an inherited terminal variable over a nonterminal host.
-        let preferredHost = ctx.hostAppPaths.first { Bundle(url: URL(fileURLWithPath: $0))?.bundleIdentifier != "io.notiheader.app" }
+        // Prefer the actual nearest user-facing host app (skipping NotiHeader and headless
+        // background-only CLI bundles such as Claude Code's `claude.app`), never an inherited
+        // terminal variable over a nonterminal host.
+        let preferredHost = ctx.preferredHostAppPath
         let hostBundle = preferredHost.flatMap { Bundle(url: URL(fileURLWithPath: $0))?.bundleIdentifier }
         let target = resolveTargetApp(preferredHost: preferredHost, ctx: ctx, bundleIDs: notification.bundleIDs)
 

@@ -1109,4 +1109,187 @@ struct NotiCoreTests {
             Issue.record("Expected .updateAvailable, got \(avail)")
         }
     }
+
+    @Test("ChartSeriesBuilder produces deterministic legend and point order across refreshes")
+    func chartSeriesBuilderDeterministicOrder() throws {
+        func makeTotals(_ total: Int64) -> TokenTotals {
+            var t = TokenTotals()
+            t.input = total
+            t.total = total
+            t.calls = 1
+            return t
+        }
+
+        let breakdown: [BreakdownRow] = [
+            BreakdownRow(key: "/work/code_video", totals: makeTotals(800)),
+            BreakdownRow(key: "/work/phone-backstage", totals: makeTotals(600)),
+            BreakdownRow(key: "/work/app", totals: makeTotals(400)),
+            BreakdownRow(key: "/personal/app", totals: makeTotals(300)),
+            BreakdownRow(key: "/work/news", totals: makeTotals(200)),
+            BreakdownRow(key: "/work/notiheader", totals: makeTotals(100)),
+            BreakdownRow(key: "/work/tail-a", totals: makeTotals(50)),
+            BreakdownRow(key: "/work/tail-b", totals: makeTotals(25)),
+        ]
+
+        let h0 = Date(timeIntervalSince1970: 1_765_324_800)
+        let h1 = h0.addingTimeInterval(3600)
+
+        // Deliberately place lower-ranked projects in the earliest hour and shuffle inputs.
+        let baseSeries: [SeriesPoint] = [
+            SeriesPoint(bucketStart: h0, key: "/work/tail-b", totals: makeTotals(25)),
+            SeriesPoint(bucketStart: h0, key: "/work/notiheader", totals: makeTotals(100)),
+            SeriesPoint(bucketStart: h0, key: "/work/news", totals: makeTotals(200)),
+            SeriesPoint(bucketStart: h0, key: "/personal/app", totals: makeTotals(300)),
+            SeriesPoint(bucketStart: h0, key: "/work/app", totals: makeTotals(400)),
+            SeriesPoint(bucketStart: h0, key: "/work/tail-a", totals: makeTotals(50)),
+            SeriesPoint(bucketStart: h1, key: "/work/phone-backstage", totals: makeTotals(600)),
+            SeriesPoint(bucketStart: h1, key: "/work/code_video", totals: makeTotals(800)),
+        ]
+
+        let buildOnce: ([SeriesPoint]) -> ChartSeriesBuilder.Result = { input in
+            ChartSeriesBuilder.build(
+                breakdown: breakdown,
+                rawSeries: input,
+                topLimit: 6,
+                otherLabel: "其他",
+                labelForKey: { EventProcessor.shortProjectName($0) },
+                disambiguatedLabelForKey: { key in
+                    let url = URL(fileURLWithPath: key)
+                    return "\(url.deletingLastPathComponent().lastPathComponent)/\(url.lastPathComponent)"
+                }
+            )
+        }
+
+        let first = buildOnce(baseSeries)
+        #expect(first.series.map(\.key) == [
+            "/work/code_video",
+            "/work/phone-backstage",
+            "/work/app",
+            "/personal/app",
+            "/work/news",
+            "/work/notiheader",
+            ChartSeriesBuilder.otherKey,
+        ])
+        // Duplicate short names are disambiguated so Swift Charts domain stays unique.
+        #expect(first.series.map(\.label) == [
+            "code_video",
+            "phone-backstage",
+            "work/app",
+            "personal/app",
+            "news",
+            "notiheader",
+            "其他",
+        ])
+        // Points within h0 follow exact breakdown order with "__other__" last.
+        let h0Points = first.points.filter { $0.bucket == h0 }
+        #expect(h0Points.map(\.seriesKey) == [
+            "/work/app",
+            "/personal/app",
+            "/work/news",
+            "/work/notiheader",
+            ChartSeriesBuilder.otherKey,
+        ])
+        #expect(h0Points.last?.tokens == 75)
+
+        // Repeated runs with reversed/shuffled series inputs must produce the exact same result.
+        for _ in 0..<25 {
+            let next = buildOnce(baseSeries.shuffled())
+            #expect(next == first)
+        }
+    }
+
+    @Test("TokenStore nestedBreakdown groups project models descending with deterministic tie-breaks")
+    func tokenStoreNestedProjectModelBreakdown() throws {
+        let tmpDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let store = TokenStore(url: tmpDir.appendingPathComponent("nested.sqlite"))
+        let base = Date(timeIntervalSince1970: 1_765_324_800)
+
+        let records: [UsageRecord] = [
+            UsageRecord(id: "p1:1", agent: "claude-code", model: "claude-sonnet-4-5", project: "/work/code_video",
+                        timestamp: base, input: 100, output: 50, cacheRead: 200, cacheWrite: 0),
+            UsageRecord(id: "p1:2", agent: "claude-code", model: "claude-opus-4-6", project: "/work/code_video",
+                        timestamp: base.addingTimeInterval(60), input: 500, output: 200, cacheRead: 1000, cacheWrite: 0),
+            UsageRecord(id: "p1:3", agent: "claude-code", model: "claude-opus-4-6", project: "/work/code_video",
+                        timestamp: base.addingTimeInterval(120), input: 100, output: 100, cacheRead: 100, cacheWrite: 0),
+            UsageRecord(id: "p1:4", agent: "codex", model: "alpha-model", project: "/work/code_video",
+                        timestamp: base.addingTimeInterval(180), input: 200, output: 150, cacheRead: 0, cacheWrite: 0),
+            UsageRecord(id: "p2:1", agent: "antigravity", model: "gemini-2.5-pro", project: "/work/phone-backstage",
+                        timestamp: base.addingTimeInterval(240), input: 300, output: 100, cacheRead: 0, cacheWrite: 0),
+            // Out-of-range record should not be included
+            UsageRecord(id: "old:1", agent: "codex", model: "gpt-old", project: "/work/code_video",
+                        timestamp: base.addingTimeInterval(-3600), input: 9999, output: 0, cacheRead: 0, cacheWrite: 0),
+            // Empty/unknown project record
+            UsageRecord(id: "u:1", agent: "opencode", model: "gpt-5", project: "",
+                        timestamp: base.addingTimeInterval(300), input: 40, output: 10, cacheRead: 0, cacheWrite: 0),
+        ]
+        #expect(store.upsert(records) == records.count)
+
+        let nested = store.nestedBreakdown(
+            from: base.addingTimeInterval(-10),
+            to: base.addingTimeInterval(3600),
+            by: .project,
+            then: .model
+        )
+
+        let codeVideoModels = try #require(nested["/work/code_video"])
+        // claude-opus-4-6 = 2000 (2 calls), alpha-model = 350, claude-sonnet-4-5 = 350 (tie -> alphabetical)
+        #expect(codeVideoModels.map(\.key) == ["claude-opus-4-6", "alpha-model", "claude-sonnet-4-5"])
+        #expect(codeVideoModels[0].totals.total == 2000)
+        #expect(codeVideoModels[0].totals.calls == 2)
+        #expect(codeVideoModels[1].totals.total == 350)
+        #expect(codeVideoModels[2].totals.total == 350)
+
+        let phoneModels = try #require(nested["/work/phone-backstage"])
+        #expect(phoneModels.map(\.key) == ["gemini-2.5-pro"])
+        #expect(phoneModels[0].totals.total == 400)
+
+        let unknownModels = try #require(nested[""])
+        #expect(unknownModels.map(\.key) == ["gpt-5"])
+        #expect(unknownModels[0].totals.total == 50)
+    }
+
+    @Test("LaunchContext.preferredHostAppPath skips LSBackgroundOnly CLI wrapper bundles")
+    func launchContextSkipsBackgroundOnlyWrapperApps() throws {
+        let tmpDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let fm = FileManager.default
+        let claudeApp = tmpDir.appendingPathComponent("claude.app", isDirectory: true)
+        let claudeContents = claudeApp.appendingPathComponent("Contents", isDirectory: true)
+        try fm.createDirectory(at: claudeContents.appendingPathComponent("MacOS", isDirectory: true), withIntermediateDirectories: true)
+        let claudePlist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0"><dict>
+            <key>CFBundleIdentifier</key><string>com.anthropic.claude-code</string>
+            <key>LSBackgroundOnly</key><true/>
+        </dict></plist>
+        """
+        try Data(claudePlist.utf8).write(to: claudeContents.appendingPathComponent("Info.plist"))
+
+        let orcaApp = tmpDir.appendingPathComponent("Orca.app", isDirectory: true)
+        let orcaContents = orcaApp.appendingPathComponent("Contents", isDirectory: true)
+        try fm.createDirectory(at: orcaContents.appendingPathComponent("MacOS", isDirectory: true), withIntermediateDirectories: true)
+        let orcaPlist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0"><dict>
+            <key>CFBundleIdentifier</key><string>com.stablyai.orca</string>
+        </dict></plist>
+        """
+        try Data(orcaPlist.utf8).write(to: orcaContents.appendingPathComponent("Info.plist"))
+
+        var ctx = LaunchContext()
+        ctx.ancestry = [
+            ProcInfo(pid: 100, ppid: 90, name: "claude", path: claudeApp.appendingPathComponent("Contents/MacOS/claude").path),
+            ProcInfo(pid: 90, ppid: 1, name: "orca-provider-exec", path: orcaApp.appendingPathComponent("Contents/MacOS/orca-provider-exec").path),
+        ]
+
+        #expect(LaunchContext.isNonHostAppBundle(at: claudeApp.path) == true)
+        #expect(LaunchContext.isNonHostAppBundle(at: orcaApp.path) == false)
+        #expect(ctx.hostAppPaths == [claudeApp.path, orcaApp.path])
+        #expect(ctx.preferredHostAppPath == orcaApp.path)
+    }
 }
