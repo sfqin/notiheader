@@ -31,7 +31,7 @@ public enum UpdateChecker {
         if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !v.isEmpty {
             return v
         }
-        return "0.1.23"
+        return "0.1.24"
     }
 
     /// Default official GitHub repository used when neither user config nor Info.plist overrides it.

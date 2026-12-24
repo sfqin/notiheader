@@ -3,8 +3,8 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="NotiHeader"
-VERSION="${VERSION:-0.1.23}"
-BUILD_NUMBER="${BUILD_NUMBER:-37}"
+VERSION="${VERSION:-0.1.24}"
+BUILD_NUMBER="${BUILD_NUMBER:-38}"
 if [ -z "${GITHUB_REPO:-}" ]; then
   ORIGIN_URL="$(git -C "$ROOT_DIR" remote get-url origin 2>/dev/null || true)"
   if [[ "$ORIGIN_URL" =~ github\.com[:/]([^/]+/[^/.]+)(\.git)?$ ]]; then

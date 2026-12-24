@@ -2,6 +2,12 @@
 
 All notable changes to NotiHeader will be documented in this file.
 
+## v0.1.24 (build 38)
+
+- 优化 **按项目明细表格布局与悬停全称展示**：收紧右侧数字列宽为项目名与模型名腾出充足展示空间，减少常规名称被省略截断；当名称过长发生截断时，鼠标悬停立即弹出置顶全称浮窗（项目同时展示完整路径）。
+- 新增 **本地开发隔离模式（Dev Mode）**：提供 `./scripts/dev-app.sh` 一键启动脚本，支持与线上 `/Applications/NotiHeader.app` 并行运行（独立 Bundle ID `io.notiheader.app.dev`、独立数据目录 `NotiHeader-Dev`、独立端口 `47322`，且跳过自动改写全局 Hooks）；顶部刘海提醒、窄版历史托盘（`330pt`）、菜单栏与主窗口统一使用琥珀橙边框和 `DEV` 胶囊标识区分。
+- 在中英文 README 中补充 Dev 隔离调试模式与并行使用指南。
+
 ## v0.1.23 (build 37)
 
 - 修复仪表盘柱状图刷新时图例顺序和配色随机变动的问题：按总消耗从高到低固定 Top 6 系列与配色（`其他` 固定置末），并与下方明细表配色保持一致。
