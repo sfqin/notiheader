@@ -9,7 +9,9 @@ permissions:
 
 jobs:
   candidate:
-    runs-on: macos-15
+    runs-on: macos-latest
+    env:
+      EXPECTED_ARCH: arm64
     steps:
       - uses: actions/checkout@v4
       - name: Build and round-trip exactly one public Universal archive
@@ -22,6 +24,26 @@ jobs:
           ./scripts/package-public-universal.sh dist/NotiHeader.app dist
           test -f "dist/NotiHeader-${GITHUB_REF_NAME}-macos-universal.zip"
           (cd dist && shasum -a 256 "NotiHeader-${GITHUB_REF_NAME}-macos-universal.zip" > SHA256SUMS)
+      - name: Verify native arm64 host and release archive on the same runner
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+          translated="$(sysctl -in sysctl.proc_translated || true)"
+          test "${translated:-0}" = 0
+          sw_vers
+          printf 'native=%s translated=%s CPU=%s\n' "$(uname -m)" "${translated:-0}" "$(sysctl -n machdep.cpu.brand_string)"
+          (cd dist && shasum -a 256 -c SHA256SUMS && cat SHA256SUMS)
+          /usr/bin/ditto -x -k "dist/NotiHeader-${GITHUB_REF_NAME}-macos-universal.zip" unpacked
+          /usr/bin/python3 scripts/verify-universal-app.py unpacked/NotiHeader.app --public
+          /usr/bin/arch "-$EXPECTED_ARCH" unpacked/NotiHeader.app/Contents/MacOS/nh --help
+      - name: Exercise the app in isolation (arm64)
+        run: bash scripts/test-hosted-universal-smoke.sh unpacked/NotiHeader.app "$EXPECTED_ARCH"
+      - name: Native Swift and packaging regression (arm64)
+        run: |
+          swift test --enable-swift-testing
+          bash scripts/test-doubao-stop-template.sh
+          bash scripts/test-trusted-package-guards.sh
+          bash scripts/test-universal-guards.sh
       - uses: actions/upload-artifact@v4
         with:
           name: public-universal
@@ -36,7 +58,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: macos-15, arch: arm64 }
           - { runner: macos-15-intel, arch: x86_64 }
     runs-on: ${{ matrix.runner }}
     env:
@@ -69,7 +90,7 @@ jobs:
           bash scripts/test-universal-guards.sh
 
   release:
-    needs: native-check
+    needs: [candidate, native-check]
     permissions:
       contents: write
     runs-on: ubuntu-latest
