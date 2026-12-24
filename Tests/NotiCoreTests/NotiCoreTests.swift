@@ -1292,4 +1292,37 @@ struct NotiCoreTests {
         #expect(ctx.hostAppPaths == [claudeApp.path, orcaApp.path])
         #expect(ctx.preferredHostAppPath == orcaApp.path)
     }
+
+    @Test("Paths isolates Dev mode directory and port from Production")
+    func pathsDevModeIsolation() throws {
+        let base = URL(fileURLWithPath: "/Users/test/Library/Application Support", isDirectory: true)
+
+        // Release production build without env overrides -> NotiHeader & 47321
+        #expect(Paths.resolveDevMode(environment: [:], infoDictionary: ["CFBundleIdentifier": "io.notiheader.app"], isDebugBuild: false) == false)
+        #expect(Paths.resolveAppSupportDirectory(environment: [:], infoDictionary: ["CFBundleIdentifier": "io.notiheader.app"], isDebugBuild: false, baseAppSupport: base).path == "/Users/test/Library/Application Support/NotiHeader")
+        #expect(Paths.resolveDefaultPort(environment: [:], infoDictionary: ["CFBundleIdentifier": "io.notiheader.app"], isDebugBuild: false) == 47321)
+
+        // Debug build defaults to isolated Dev mode -> NotiHeader-Dev & 47322
+        #expect(Paths.resolveDevMode(environment: [:], infoDictionary: nil, isDebugBuild: true) == true)
+        #expect(Paths.resolveAppSupportDirectory(environment: [:], infoDictionary: nil, isDebugBuild: true, baseAppSupport: base).path == "/Users/test/Library/Application Support/NotiHeader-Dev")
+        #expect(Paths.resolveDefaultPort(environment: [:], infoDictionary: nil, isDebugBuild: true) == 47322)
+
+        // Dev bundle Info.plist triggers Dev mode even in Release builds
+        #expect(Paths.resolveDevMode(environment: [:], infoDictionary: ["CFBundleIdentifier": "io.notiheader.app.dev"], isDebugBuild: false) == true)
+        #expect(Paths.resolveDevMode(environment: [:], infoDictionary: ["NotiHeaderDevMode": true], isDebugBuild: false) == true)
+
+        // Explicit NOTIHEADER_DEV=1 / NOTIHEADER_DEV=0 overrides
+        #expect(Paths.resolveDevMode(environment: ["NOTIHEADER_DEV": "1"], infoDictionary: nil, isDebugBuild: false) == true)
+        #expect(Paths.resolveDevMode(environment: ["NOTIHEADER_DEV": "0"], infoDictionary: nil, isDebugBuild: true) == false)
+
+        // Custom NOTIHEADER_DATA_DIR implies Dev mode and overrides directory path
+        let customDir = Paths.resolveAppSupportDirectory(
+            environment: ["NOTIHEADER_DATA_DIR": "/tmp/notiheader-sandbox"],
+            infoDictionary: nil,
+            isDebugBuild: false,
+            baseAppSupport: base
+        )
+        #expect(customDir.path == "/tmp/notiheader-sandbox")
+        #expect(Paths.resolveDevMode(environment: ["NOTIHEADER_DATA_DIR": "/tmp/notiheader-sandbox"], infoDictionary: nil, isDebugBuild: false) == true)
+    }
 }

@@ -95,6 +95,41 @@ Sources/
 
 ---
 
+## 🛠️ Local Development & Side-by-Side Debugging (Dev Mode)
+
+When `/Applications/NotiHeader.app` (production) is already running on your Mac, you can develop and debug in **isolated Dev mode** side by side without touching production data, ports, or agent hooks:
+
+| Aspect | Production | Dev Mode |
+| :--- | :--- | :--- |
+| App Bundle | `/Applications/NotiHeader.app` | `dist-dev/NotiHeader Dev.app` (or `swift run NotiHeader`) |
+| Bundle ID | `io.notiheader.app` | `io.notiheader.app.dev` |
+| Data Directory | `~/Library/Application Support/NotiHeader/` | `~/Library/Application Support/NotiHeader-Dev/` |
+| Default IPC Port | `47321` | `47322` |
+| Global AI Hooks | Auto-installed & synced | **Skipped** (never modifies production hook configs or `NotiHeader/bin/nh`) |
+| Visual Markers | Subtle white notch border, `✨` menu bar icon, green status pill | **Amber border + `DEV` pill badge** on top notch alerts, history tray, main window, and `🔨 DEV` menu bar item |
+
+Quick commands:
+
+```bash
+# 1. Fast Debug build & launch of NotiHeader Dev alongside production
+./scripts/dev-app.sh
+
+# 2. Take a WAL-safe snapshot of production usage.sqlite into NotiHeader-Dev, then launch
+./scripts/dev-app.sh --sync-db
+
+# 3. Send a test notification exclusively to the Dev instance (shows amber border + DEV badge)
+NOTIHEADER_DEV=1 "dist-dev/NotiHeader Dev.app/Contents/MacOS/nh" notify --kind completed --message "Dev test alert"
+
+# 4. Stop only NotiHeader Dev (production stays running)
+./scripts/dev-app.sh --stop
+```
+
+> Tips:
+> - While production is running alongside Dev, Dev stays at the **same top-center notch position** with a narrower `330pt` card (vs `430pt` production), amber border, `DEV` badge, and quick-close button, while yielding the idle center hover strip to production. Use `🔨 DEV` in the menu bar to toggle the Dev tray or send a Dev test alert anytime.
+> - You can also route any build or `nh` invocation to an isolated profile via `NOTIHEADER_DEV=1` or `NOTIHEADER_DATA_DIR=/custom/path`.
+
+---
+
 ## 🤝 Contributing & Submitting a PR
 
 Contributions are warmly welcome—whether adding a new AI tool plugin, fixing a bug, polishing UI, or improving docs!

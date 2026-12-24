@@ -149,6 +149,39 @@ Sources/
 
 欢迎任何形式的贡献——无论是新增一个 AI 工具的 JSON 插件、修复 Bug、优化 UI，还是完善文档！
 
+### 本地开发与线上并行调试（Dev 隔离模式）
+
+如果你本机已经安装了线上版 `/Applications/NotiHeader.app`，日常修 Bug / 改 UI 时可以直接运行 **Dev 隔离模式**，与线上版**同时并行运行、互不干扰**：
+
+| 项目 | 线上版（Production） | 开发版（Dev） |
+| :--- | :--- | :--- |
+| 应用位置 | `/Applications/NotiHeader.app` | `dist-dev/NotiHeader Dev.app`（或 `swift run NotiHeader`） |
+| Bundle ID | `io.notiheader.app` | `io.notiheader.app.dev` |
+| 数据目录 | `~/Library/Application Support/NotiHeader/` | `~/Library/Application Support/NotiHeader-Dev/` |
+| 默认监听端口 | `47321` | `47322` |
+| 全局 AI Hooks | 自动安装 / 维护 | **跳过自动安装**，不修改线上 Hook 配置与 `NotiHeader/bin/nh` |
+| 视觉区分 | 白色微光边框、`✨` 菜单栏图标、绿色运行状态 | **琥珀橙边框 + `DEV` 胶囊标签**（顶部刘海提醒、刘海托盘、主窗口与 `🔨 DEV` 菜单栏均可见） |
+
+常用调试命令：
+
+```bash
+# 1. 快速编译并启动 Dev 版（不影响正在运行的线上 /Applications/NotiHeader.app）
+./scripts/dev-app.sh
+
+# 2. 需要用真实 Token 数据调试仪表盘时，先热备份一份线上 SQLite 到 Dev 目录再启动
+./scripts/dev-app.sh --sync-db
+
+# 3. 仅向 Dev 实例发送测试提醒（顶部会弹出带琥珀橙边框和 DEV 标签的刘海卡片）
+NOTIHEADER_DEV=1 "dist-dev/NotiHeader Dev.app/Contents/MacOS/nh" notify --kind completed --message "Dev 测试提醒"
+
+# 4. 仅停止 Dev 实例（线上版保持运行）
+./scripts/dev-app.sh --stop
+```
+
+> 提示：
+> - 当线上版和 Dev 版同时运行时，Dev 版保持与线上版相同的**顶部居中刘海位置**，但整体收窄为 `330pt`（线上版 `430pt`）并带琥珀橙边框、`DEV` 标签和一键关闭按钮，同时在空闲时让出顶部悬停热区给线上版；需要查看 Dev 历史托盘或发测试提醒时，可直接点菜单栏 `🔨 DEV` 里的「展开 / 收起 Dev 刘海托盘」或「发送 Dev 测试提醒」。
+> - 也可通过环境变量 `NOTIHEADER_DEV=1` 或 `NOTIHEADER_DATA_DIR=/自定义路径` 强制将任意构建或 `nh` 命令路由到隔离环境。
+
 ### 提交 PR 流程
 
 1. **Fork 本仓库**并克隆到本地：

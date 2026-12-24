@@ -20,6 +20,9 @@ final class NotchController: ObservableObject {
     @Published var hoveredRowID: UUID?
     @Published var activeHoverDisplayID: CGDirectDisplayID?
 
+    private static let productionPanelWidth: CGFloat = 456
+    private static let devPanelWidth: CGFloat = 356
+
     private struct ScreenMetrics {
         var displayID: CGDirectDisplayID
         var hasPhysicalNotch: Bool
@@ -43,7 +46,6 @@ final class NotchController: ObservableObject {
     private let configProvider: () -> AppConfig
     private let onDelivered: (NotchNotification) -> Void
 
-    private static let expandedWidth: CGFloat = 456
     private static let maxRecentCount: Int = 5
     private static let workingStaleTTL: TimeInterval = 20 * 60
 
@@ -86,6 +88,7 @@ final class NotchController: ObservableObject {
     // MARK: - Incoming notifications
 
     var language: AppLanguage { configProvider().language }
+    let isDevMode: Bool = Paths.isDevMode
 
     func enqueue(_ note: NotchNotification) {
         pruneStaleWorkingSessions(reposition: false)
@@ -343,6 +346,15 @@ final class NotchController: ObservableObject {
         presentHistory()
     }
 
+    func toggleHistoryTray() {
+        if mode == .history && isVisible {
+            collapseToIdle()
+        } else {
+            activeHoverDisplayID = nil
+            switchToHistory()
+        }
+    }
+
     func dismissCurrentToast() {
         cancelAutoHide()
         if !queue.isEmpty {
@@ -506,6 +518,14 @@ final class NotchController: ObservableObject {
         return ScreenMetrics(displayID: did, hasPhysicalNotch: hasNotch, notchHeight: safeTop, hardwareNotchWidth: hwWidth)
     }
 
+    private var isProductionRunning: Bool {
+        isDevMode && !NSRunningApplication.runningApplications(withBundleIdentifier: "io.notiheader.app").isEmpty
+    }
+
+    private var activeExpandedWidth: CGFloat {
+        isDevMode ? Self.devPanelWidth : Self.productionPanelWidth
+    }
+
     private func toastHeight(for m: ScreenMetrics) -> CGFloat {
         m.hasPhysicalNotch ? (m.notchHeight + 54) : 64
     }
@@ -566,7 +586,7 @@ final class NotchController: ObservableObject {
             defer: false
         )
         p.isFloatingPanel = true
-        p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)) + 3)
+        p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)) + (isDevMode ? 4 : 3))
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         p.backgroundColor = .clear
         p.isOpaque = false
@@ -616,6 +636,9 @@ final class NotchController: ObservableObject {
         let x = screen.frame.midX - w / 2
         let y = screen.frame.maxY - h
         sp.panel.setFrame(NSRect(x: x, y: y, width: w, height: h), display: true)
+        // When running Dev alongside Production, yield the idle notch hover strip to Production
+        // so Production hover stays uninterrupted; Dev alerts and menu bar tray toggle still show normally.
+        sp.panel.ignoresMouseEvents = isProductionRunning
     }
 
     private func positionIdleSensor() {
@@ -635,9 +658,10 @@ final class NotchController: ObservableObject {
                 positionIdleSensor(for: screen, sp: sp)
                 continue
             }
+            sp.panel.ignoresMouseEvents = false
             let m = sp.metrics
             let height = isHistory ? historyHeight(for: m) : toastHeight(for: m)
-            let w = Self.expandedWidth
+            let w = activeExpandedWidth
             let topMargin: CGFloat = m.hasPhysicalNotch ? 0 : 10
             let x = screen.frame.midX - w / 2
             let y = screen.frame.maxY - height - topMargin
@@ -711,6 +735,13 @@ private struct NotchOverlayView: View {
         controller.activeHoverDisplayID == nil || controller.activeHoverDisplayID == displayID
     }
 
+    private var effectiveCardWidth: CGFloat {
+        if controller.isDevMode {
+            return 330
+        }
+        return hasPhysicalNotch ? 430 : 420
+    }
+
     var body: some View {
         ZStack(alignment: .top) {
             switch controller.mode {
@@ -727,8 +758,10 @@ private struct NotchOverlayView: View {
                         queuedCount: controller.queue.count,
                         historyCount: controller.recent.count,
                         hasNotch: hasPhysicalNotch,
+                        cardWidth: effectiveCardWidth,
                         notchHeight: notchHeight,
                         isHovered: controller.isHovering,
+                        isDevMode: controller.isDevMode,
                         onClick: { controller.handleToastClick() },
                         onOpenHistory: { controller.switchToHistory() },
                         onDismiss: { controller.dismissCurrentToast() }
@@ -747,6 +780,7 @@ private struct NotchOverlayView: View {
                     NotchHistoryTray(
                         controller: controller,
                         hasNotch: hasPhysicalNotch,
+                        cardWidth: effectiveCardWidth,
                         notchHeight: notchHeight
                     )
                     .scaleEffect(
@@ -773,8 +807,10 @@ private struct NotchToastCard: View {
     let queuedCount: Int
     let historyCount: Int
     let hasNotch: Bool
+    let cardWidth: CGFloat
     let notchHeight: CGFloat
     let isHovered: Bool
+    let isDevMode: Bool
     let onClick: () -> Void
     let onOpenHistory: () -> Void
     let onDismiss: () -> Void
@@ -786,6 +822,10 @@ private struct NotchToastCard: View {
             }
             HStack(spacing: 10) {
                 RealAppIconBadge(note: note, size: 28)
+
+                if isDevMode {
+                    DevModePill()
+                }
 
                 Text(note.summary)
                     .font(.system(size: 13, weight: .regular))
@@ -822,11 +862,11 @@ private struct NotchToastCard: View {
                 }
                 .buttonStyle(.plain)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 14)
             .padding(.vertical, 10)
         }
-        .frame(width: hasNotch ? 430 : 420)
-        .background(NotchSurface(hasNotch: hasNotch, isHovered: isHovered))
+        .frame(width: cardWidth)
+        .background(NotchSurface(hasNotch: hasNotch, isHovered: isHovered, isDevMode: isDevMode))
         .contentShape(Rectangle())
         .onTapGesture(perform: onClick)
         .accessibilityAction(named: Text("打开来源 / Open source")) { onClick() }
@@ -838,6 +878,7 @@ private struct NotchToastCard: View {
 private struct NotchHistoryTray: View {
     @ObservedObject var controller: NotchController
     let hasNotch: Bool
+    let cardWidth: CGFloat
     let notchHeight: CGFloat
 
     var body: some View {
@@ -848,6 +889,9 @@ private struct NotchHistoryTray: View {
 
             if controller.workingSessions.isEmpty && controller.recent.isEmpty {
                 HStack(spacing: 8) {
+                    if controller.isDevMode {
+                        DevModePill()
+                    }
                     Image(systemName: "bell.slash")
                         .font(.system(size: 12))
                         .foregroundStyle(.white.opacity(0.45))
@@ -855,6 +899,18 @@ private struct NotchHistoryTray: View {
                         .font(.system(size: 12.5))
                         .foregroundStyle(.white.opacity(0.55))
                     Spacer()
+                    if controller.isDevMode {
+                        Button {
+                            controller.toggleHistoryTray()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.white.opacity(0.65))
+                                .frame(width: 18, height: 18)
+                                .background(Circle().fill(Color.white.opacity(0.12)))
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 16)
@@ -862,6 +918,9 @@ private struct NotchHistoryTray: View {
                 VStack(spacing: 0) {
                     if !controller.workingSessions.isEmpty {
                         HStack {
+                            if controller.isDevMode {
+                                DevModePill()
+                            }
                             Text(L("进行中", "Working", lang: controller.language))
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(Color(hex: "#38BDF8").opacity(0.9))
@@ -900,6 +959,9 @@ private struct NotchHistoryTray: View {
                     if !controller.recent.isEmpty {
                         // Header
                         HStack {
+                            if controller.isDevMode && controller.workingSessions.isEmpty {
+                                DevModePill()
+                            }
                             Text(L("最近提醒", "Recent Alerts", lang: controller.language))
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(.white.opacity(0.68))
@@ -916,6 +978,18 @@ private struct NotchHistoryTray: View {
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.white.opacity(0.55))
                             .buttonStyle(.plain)
+                            if controller.isDevMode {
+                                Button {
+                                    controller.toggleHistoryTray()
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundStyle(.white.opacity(0.65))
+                                        .frame(width: 18, height: 18)
+                                        .background(Circle().fill(Color.white.opacity(0.12)))
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
                         .padding(.horizontal, 18)
                         .padding(.top, controller.workingSessions.isEmpty ? 10 : 6)
@@ -943,8 +1017,8 @@ private struct NotchHistoryTray: View {
                 .padding(.bottom, 4)
             }
         }
-        .frame(width: hasNotch ? 430 : 420)
-        .background(NotchSurface(hasNotch: hasNotch, isHovered: controller.isHovering))
+        .frame(width: cardWidth)
+        .background(NotchSurface(hasNotch: hasNotch, isHovered: controller.isHovering, isDevMode: controller.isDevMode))
     }
 }
 
@@ -1289,9 +1363,33 @@ private struct GeminiStarShape: Shape {
     }
 }
 
+private struct DevModePill: View {
+    var body: some View {
+        Text("DEV")
+            .font(.system(size: 9.5, weight: .heavy, design: .monospaced))
+            .foregroundStyle(Color(hex: "#111318"))
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .background(Capsule().fill(Color(hex: "#FF9F0A")))
+            .fixedSize()
+    }
+}
+
 private struct NotchSurface: View {
     let hasNotch: Bool
     let isHovered: Bool
+    var isDevMode: Bool = false
+
+    private var strokeColor: Color {
+        if isDevMode {
+            return Color(hex: "#FF9F0A").opacity(isHovered ? 0.92 : 0.72)
+        }
+        return Color.white.opacity(hasNotch ? (isHovered ? 0.18 : 0.10) : (isHovered ? 0.22 : 0.12))
+    }
+
+    private var strokeWidth: CGFloat {
+        isDevMode ? 1.5 : 0.75
+    }
 
     var body: some View {
         Group {
@@ -1300,16 +1398,16 @@ private struct NotchSurface: View {
                     .fill(Color.black)
                     .overlay(
                         NotchShape(topEarRadius: 10, bottomRadius: 20)
-                            .stroke(Color.white.opacity(isHovered ? 0.18 : 0.10), lineWidth: 0.75)
+                            .stroke(strokeColor, lineWidth: strokeWidth)
                     )
             } else {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .fill(Color.black.opacity(0.94))
                     .overlay(
                         RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .stroke(Color.white.opacity(isHovered ? 0.22 : 0.12), lineWidth: 0.75)
+                            .stroke(strokeColor, lineWidth: strokeWidth)
                     )
-                    .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
+                    .shadow(color: isDevMode ? Color(hex: "#FF9F0A").opacity(0.28) : .black.opacity(0.45), radius: 14, y: 6)
             }
         }
     }

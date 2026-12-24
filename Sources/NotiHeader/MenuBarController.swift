@@ -49,24 +49,51 @@ final class MenuBarController: NSObject, NSWindowDelegate {
 
     private func updateButtonTitle() {
         let lang = appState.config.language
+        let isDev = Paths.isDevMode
         guard let btn = statusItem.button else { return }
-        if let img = NSImage(systemSymbolName: "sparkles", accessibilityDescription: "NotiHeader") {
+        let symbol = isDev ? "hammer.fill" : "sparkles"
+        if let img = NSImage(systemSymbolName: symbol, accessibilityDescription: isDev ? "NotiHeader Dev" : "NotiHeader") {
             img.isTemplate = true
             btn.image = img
             btn.imagePosition = .imageLeading
         }
         let total = appState.todayTotals.total
-        btn.title = total > 0 ? " \(TokenFormat.compact(total))" : ""
-        btn.toolTip = L(
-            "NotiHeader — 今日消耗 \(TokenFormat.compact(total)) tokens",
-            "NotiHeader — Today: \(TokenFormat.compact(total)) tokens",
-            lang: lang
-        )
+        if isDev {
+            btn.title = total > 0 ? " DEV \(TokenFormat.compact(total))" : " DEV"
+            btn.toolTip = L(
+                "NotiHeader [DEV] — 端口 \(Paths.currentPort()) · 今日消耗 \(TokenFormat.compact(total)) tokens",
+                "NotiHeader [DEV] — Port \(Paths.currentPort()) · Today: \(TokenFormat.compact(total)) tokens",
+                lang: lang
+            )
+        } else {
+            btn.title = total > 0 ? " \(TokenFormat.compact(total))" : ""
+            btn.toolTip = L(
+                "NotiHeader — 今日消耗 \(TokenFormat.compact(total)) tokens",
+                "NotiHeader — Today: \(TokenFormat.compact(total)) tokens",
+                lang: lang
+            )
+        }
     }
 
     private func rebuildMenu() {
         let lang = appState.config.language
+        let isDev = Paths.isDevMode
         let menu = NSMenu()
+
+        if isDev {
+            let devHeader = NSMenuItem(
+                title: L(
+                    "DEV 隔离模式 · 端口 \(Paths.currentPort())",
+                    "DEV Isolated Mode · Port \(Paths.currentPort())",
+                    lang: lang
+                ),
+                action: nil,
+                keyEquivalent: ""
+            )
+            devHeader.isEnabled = false
+            menu.addItem(devHeader)
+            menu.addItem(.separator())
+        }
 
         // Today summary item
         let t = appState.todayTotals
@@ -113,7 +140,33 @@ final class MenuBarController: NSObject, NSWindowDelegate {
 
         menu.addItem(.separator())
 
-        let quitItem = NSMenuItem(title: L("退出 NotiHeader", "Quit NotiHeader", lang: lang), action: #selector(quitApp), keyEquivalent: "q")
+        if isDev {
+            let devTestItem = NSMenuItem(
+                title: L("发送 Dev 测试提醒", "Send Dev Test Alert", lang: lang),
+                action: #selector(sendDevTestAlert),
+                keyEquivalent: ""
+            )
+            devTestItem.target = self
+            menu.addItem(devTestItem)
+
+            let devTrayItem = NSMenuItem(
+                title: L("展开 / 收起 Dev 刘海托盘", "Toggle Dev Notch Tray", lang: lang),
+                action: #selector(toggleDevTray),
+                keyEquivalent: ""
+            )
+            devTrayItem.target = self
+            menu.addItem(devTrayItem)
+
+            menu.addItem(.separator())
+        }
+
+        let quitItem = NSMenuItem(
+            title: isDev
+                ? L("退出 NotiHeader (DEV)", "Quit NotiHeader (DEV)", lang: lang)
+                : L("退出 NotiHeader", "Quit NotiHeader", lang: lang),
+            action: #selector(quitApp),
+            keyEquivalent: "q"
+        )
         quitItem.target = self
         menu.addItem(quitItem)
 
@@ -147,7 +200,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        w.title = "NotiHeader"
+        w.title = Paths.isDevMode ? "NotiHeader (DEV)" : "NotiHeader"
         w.titleVisibility = .hidden
         w.titlebarAppearsTransparent = true
         w.isMovableByWindowBackground = true
@@ -248,6 +301,14 @@ final class MenuBarController: NSObject, NSWindowDelegate {
                 alert.runModal()
             }
         }
+    }
+
+    @objc private func sendDevTestAlert() {
+        appState.sendTestNotification(kind: .completed)
+    }
+
+    @objc private func toggleDevTray() {
+        appState.notch.toggleHistoryTray()
     }
 
     @objc private func quitApp() {

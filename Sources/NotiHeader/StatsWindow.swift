@@ -21,6 +21,8 @@ final class StatsViewModel: ObservableObject {
     @Published var projectModels: [String: [BreakdownRow]] = [:]
     @Published var expandedProjects: Set<String> = []
     @Published var hoveredProjectKey: String?
+    @Published var hoveredNameTooltipID: String?
+    @Published var breakdownNameColumnWidth: CGFloat = 220
     @Published var rangeStart: Date = Date()
     @Published var rangeEnd: Date = Date()
     @Published var hoveredBucket: Date?
@@ -109,6 +111,7 @@ final class StatsViewModel: ObservableObject {
             expandedProjects.removeAll()
             hoveredProjectKey = nil
         }
+        hoveredNameTooltipID = nil
 
         let rawSeries = appState.store.series(from: start, to: end, bucket: period.bucket, by: groupBy)
         if period == .all, let firstDate = rawSeries.first?.bucketStart, let lastDate = rawSeries.last?.bucketStart {

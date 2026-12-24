@@ -65,7 +65,8 @@ final class AppState: ObservableObject {
         notch.start()
 
         // First-launch auto-detect & install hooks (non-destructive, backs up before modifying).
-        if !config.hooksAutoInstalled {
+        // Skip in Dev mode so launching a local Dev instance never modifies production AI agent hooks.
+        if !Paths.isDevMode && !config.hooksAutoInstalled {
             let results = HookInstaller.installAllDetected(registry: registry)
             hookResults = results
             for r in results {
@@ -104,7 +105,7 @@ final class AppState: ObservableObject {
         rescheduleTimers()
         collectNow()
 
-        if config.autoCheckUpdates && !UpdateChecker.resolvedRepo(configRepo: config.updateRepo).isEmpty {
+        if !Paths.isDevMode && config.autoCheckUpdates && !UpdateChecker.resolvedRepo(configRepo: config.updateRepo).isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in
                 self?.checkForUpdates(interactive: false)
             }
@@ -412,10 +413,10 @@ final class AppState: ObservableObject {
             }
         }
 
-        // Background update check every 1 hour when auto-check is enabled.
+        // Background update check every 1 hour when auto-check is enabled (production only).
         updateCheckTimer?.invalidate()
         updateCheckTimer = nil
-        if config.autoCheckUpdates && !UpdateChecker.resolvedRepo(configRepo: config.updateRepo).isEmpty {
+        if !Paths.isDevMode && config.autoCheckUpdates && !UpdateChecker.resolvedRepo(configRepo: config.updateRepo).isEmpty {
             updateCheckTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.checkForUpdates(interactive: false) }
             }

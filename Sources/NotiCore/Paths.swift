@@ -1,11 +1,69 @@
 import Foundation
 
 public enum Paths {
+    public static let productionPort: UInt16 = 47321
+    public static let devPort: UInt16 = 47322
+
+    public static var isDebugAppProcess: Bool {
+        #if DEBUG
+        let exe = (CommandLine.arguments.first as NSString?)?.lastPathComponent ?? ""
+        return exe == "NotiHeader"
+        #else
+        return false
+        #endif
+    }
+
+    /// Resolves whether NotiHeader is running in isolated Dev mode.
+    /// Priority: explicit `NOTIHEADER_DEV` env -> custom `NOTIHEADER_DATA_DIR` env ->
+    /// `NotiHeaderDevMode` / `io.notiheader.app.dev` in Info.plist -> Debug `NotiHeader` app process.
+    public static func resolveDevMode(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        infoDictionary: [String: Any]? = Bundle.main.infoDictionary,
+        isDebugBuild: Bool = Paths.isDebugAppProcess
+    ) -> Bool {
+        if let raw = environment["NOTIHEADER_DEV"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           !raw.isEmpty {
+            if ["1", "true", "yes"].contains(raw) { return true }
+            if ["0", "false", "no"].contains(raw) { return false }
+        }
+        if let customDir = environment["NOTIHEADER_DATA_DIR"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !customDir.isEmpty {
+            return true
+        }
+        if let flag = infoDictionary?["NotiHeaderDevMode"] as? Bool, flag {
+            return true
+        }
+        if let bid = infoDictionary?["CFBundleIdentifier"] as? String, bid == "io.notiheader.app.dev" {
+            return true
+        }
+        return isDebugBuild
+    }
+
+    public static var isDevMode: Bool {
+        resolveDevMode()
+    }
+
     public static var home: URL { FileManager.default.homeDirectoryForCurrentUser }
 
+    public static func resolveAppSupportDirectory(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        infoDictionary: [String: Any]? = Bundle.main.infoDictionary,
+        isDebugBuild: Bool = Paths.isDebugAppProcess,
+        baseAppSupport: URL? = nil
+    ) -> URL {
+        if let raw = environment["NOTIHEADER_DATA_DIR"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty {
+            return URL(fileURLWithPath: expand(raw), isDirectory: true).standardizedFileURL
+        }
+        let base = baseAppSupport ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let folderName = resolveDevMode(environment: environment, infoDictionary: infoDictionary, isDebugBuild: isDebugBuild)
+            ? "NotiHeader-Dev"
+            : "NotiHeader"
+        return base.appendingPathComponent(folderName, isDirectory: true)
+    }
+
     public static var appSupport: URL {
-        let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("NotiHeader", isDirectory: true)
+        let url = resolveAppSupportDirectory()
         try? FileManager.default.createDirectory(
             at: url,
             withIntermediateDirectories: true,
@@ -42,7 +100,19 @@ public enum Paths {
         return path
     }
 
-    public static let defaultPort: UInt16 = 47321
+    public static func resolveDefaultPort(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        infoDictionary: [String: Any]? = Bundle.main.infoDictionary,
+        isDebugBuild: Bool = Paths.isDebugAppProcess
+    ) -> UInt16 {
+        resolveDevMode(environment: environment, infoDictionary: infoDictionary, isDebugBuild: isDebugBuild)
+            ? devPort
+            : productionPort
+    }
+
+    public static var defaultPort: UInt16 {
+        resolveDefaultPort()
+    }
 
     public static func currentPort() -> UInt16 {
         if let s = try? String(contentsOf: portFile, encoding: .utf8),

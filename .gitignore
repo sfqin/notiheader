@@ -17,6 +17,7 @@ DerivedData/
 
 # Build & Release artifacts
 dist/
+dist-dev/
 *.app
 *.dmg
 *.pkg

@@ -49,7 +49,8 @@ public struct LaunchContext: Codable, Sendable {
     /// rather than a user-facing host application.
     public static func isNonHostAppBundle(at path: String) -> Bool {
         guard let info = Bundle(path: path)?.infoDictionary else { return false }
-        if (info["CFBundleIdentifier"] as? String) == "io.notiheader.app" {
+        if let bid = info["CFBundleIdentifier"] as? String,
+           bid == "io.notiheader.app" || bid == "io.notiheader.app.dev" {
             return true
         }
         if let bg = info["LSBackgroundOnly"] as? Bool, bg {

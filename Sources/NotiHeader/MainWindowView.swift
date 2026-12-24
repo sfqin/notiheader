@@ -134,9 +134,19 @@ struct MainWindowView: View {
 
                 if !nav.sidebarCollapsed {
                     Spacer()
-                    Text("NotiHeader")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(BentoTheme.textTertiary)
+                    HStack(spacing: 6) {
+                        Text("NotiHeader")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(BentoTheme.textTertiary)
+                        if Paths.isDevMode {
+                            Text("DEV")
+                                .font(.system(size: 9.5, weight: .heavy, design: .monospaced))
+                                .foregroundStyle(Color(hex: "#111318"))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule().fill(BentoTheme.accentOrange))
+                        }
+                    }
                 }
             }
             .padding(.top, 36)
@@ -237,20 +247,30 @@ struct MainWindowView: View {
                 Spacer()
 
                 // Status pill (clean single indicator; Hero card holds the primary sync button)
+                let isDev = Paths.isDevMode
+                let pillAccent = isDev ? BentoTheme.accentOrange : BentoTheme.accentGreen
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(BentoTheme.accentGreen)
+                        .fill(pillAccent)
                         .frame(width: 7, height: 7)
-                    Text(L("服务运行中", "Running", lang: lang))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(BentoTheme.accentGreen)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
+                    Text(
+                        isDev
+                            ? L("DEV 运行中 (:\(Paths.currentPort()))", "DEV Running (:\(Paths.currentPort()))", lang: lang)
+                            : L("服务运行中", "Running", lang: lang)
+                    )
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(pillAccent)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                .background(Capsule().fill(BentoTheme.accentGreen.opacity(0.14)))
-                .help(L("NotiHeader 本地服务监听正常", "NotiHeader local server is running", lang: lang))
+                .background(Capsule().fill(pillAccent.opacity(0.14)))
+                .help(
+                    isDev
+                        ? L("Dev 隔离模式，数据目录：\(Paths.appSupport.path)", "Dev isolated mode, data dir: \(Paths.appSupport.path)", lang: lang)
+                        : L("NotiHeader 本地服务监听正常", "NotiHeader local server is running", lang: lang)
+                )
             }
             .padding(.horizontal, 24)
             .padding(.top, 22)
@@ -599,15 +619,31 @@ private struct DashboardPageView: View {
                             .frame(maxWidth: .infinity, minHeight: 72)
                     } else {
                         // Table header
-                        HStack(spacing: 10) {
+                        HStack(spacing: 6) {
                             Text(vm.groupBy.title(lang: lang))
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                            Text(L("输入", "Input", lang: lang)).frame(width: 72, alignment: .trailing)
-                            Text(L("输出", "Output", lang: lang)).frame(width: 72, alignment: .trailing)
-                            Text(L("缓存读", "Cache", lang: lang)).frame(width: 78, alignment: .trailing)
-                            Text(L("调用", "Calls", lang: lang)).frame(width: 56, alignment: .trailing)
-                            Text(L("总计", "Total", lang: lang)).frame(width: 80, alignment: .trailing)
-                            Text(L("占比", "Share", lang: lang)).frame(width: 52, alignment: .trailing)
+                                .background(
+                                    GeometryReader { geo in
+                                        Color.clear
+                                            .onAppear {
+                                                let w = geo.size.width
+                                                if abs(vm.breakdownNameColumnWidth - w) > 1 {
+                                                    vm.breakdownNameColumnWidth = w
+                                                }
+                                            }
+                                            .onChange(of: geo.size.width) { _, w in
+                                                if abs(vm.breakdownNameColumnWidth - w) > 1 {
+                                                    vm.breakdownNameColumnWidth = w
+                                                }
+                                            }
+                                    }
+                                )
+                            Text(L("输入", "Input", lang: lang)).frame(width: 56, alignment: .trailing)
+                            Text(L("输出", "Output", lang: lang)).frame(width: 56, alignment: .trailing)
+                            Text(L("缓存读", "Cache", lang: lang)).frame(width: 62, alignment: .trailing)
+                            Text(L("调用", "Calls", lang: lang)).frame(width: 42, alignment: .trailing)
+                            Text(L("总计", "Total", lang: lang)).frame(width: 64, alignment: .trailing)
+                            Text(L("占比", "Share", lang: lang)).frame(width: 46, alignment: .trailing)
                         }
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(BentoTheme.textTertiary)
@@ -617,6 +653,10 @@ private struct DashboardPageView: View {
 
                         VStack(spacing: 4) {
                             ForEach(Array(vm.breakdown.enumerated()), id: \.element.id) { idx, row in
+                                let rowTooltipPrefix = "row:\(row.key)"
+                                let subTooltipPrefix = "sub:\(row.key)|"
+                                let rowHasTooltip = vm.hoveredNameTooltipID == rowTooltipPrefix
+                                    || (vm.hoveredNameTooltipID?.hasPrefix(subTooltipPrefix) ?? false)
                                 BreakdownRowCard(
                                     row: row,
                                     totalTokens: vm.totals.total,
@@ -628,6 +668,15 @@ private struct DashboardPageView: View {
                                     models: vm.groupBy == .project ? vm.models(forProject: row.key) : [],
                                     isExpanded: vm.groupBy == .project && vm.expandedProjects.contains(row.key),
                                     isHovered: vm.groupBy == .project && vm.hoveredProjectKey == row.key,
+                                    nameColumnWidth: vm.breakdownNameColumnWidth,
+                                    hoveredTooltipID: vm.hoveredNameTooltipID,
+                                    onHoverTooltipChange: { tooltipID, hovering in
+                                        if hovering {
+                                            vm.hoveredNameTooltipID = tooltipID
+                                        } else if vm.hoveredNameTooltipID == tooltipID {
+                                            vm.hoveredNameTooltipID = nil
+                                        }
+                                    },
                                     onHoverChange: vm.groupBy == .project ? { hovering in
                                         if hovering {
                                             vm.hoveredProjectKey = row.key
@@ -637,6 +686,7 @@ private struct DashboardPageView: View {
                                     } : nil,
                                     onToggleExpand: vm.groupBy == .project ? { vm.toggleProjectExpanded(row.key) } : nil
                                 )
+                                .zIndex(rowHasTooltip ? 50 : 0)
                             }
                         }
                     }
@@ -930,11 +980,55 @@ private struct BreakdownRowCard: View {
     let models: [BreakdownRow]
     let isExpanded: Bool
     let isHovered: Bool
+    let nameColumnWidth: CGFloat
+    let hoveredTooltipID: String?
+    let onHoverTooltipChange: (String, Bool) -> Void
     let onHoverChange: ((Bool) -> Void)?
     let onToggleExpand: (() -> Void)?
 
     private var isExpandable: Bool {
         groupBy == .project && !models.isEmpty && onToggleExpand != nil
+    }
+
+    private var parentTooltipID: String { "row:\(row.key)" }
+
+    private var parentTooltipTitle: String { displayName }
+
+    private var parentTooltipSubtitle: String? {
+        guard groupBy == .project, !row.key.isEmpty, row.key != displayName else { return nil }
+        return row.key
+    }
+
+    private var modelBadgeText: String {
+        lang == .en ? "\(models.count) \(models.count == 1 ? "model" : "models")" : "\(models.count) 模型"
+    }
+
+    private var isParentNameTruncated: Bool {
+        let font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        let textW = ceil((displayName as NSString).size(withAttributes: [.font: font]).width)
+        var reserved: CGFloat = 0
+        if isExpandable {
+            let badgeFont = NSFont.systemFont(ofSize: 9.5, weight: .medium)
+            let badgeW = ceil((modelBadgeText as NSString).size(withAttributes: [.font: badgeFont]).width) + 10
+            reserved = 11 + 6 + 7.5 + 6 + 6 + badgeW
+        } else if groupBy == .agent {
+            reserved = 20 + 6
+        } else {
+            reserved = 7.5 + 6
+        }
+        return textW > max(20, nameColumnWidth - reserved - 2)
+    }
+
+    private func isModelNameTruncated(_ modelName: String) -> Bool {
+        let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        let textW = ceil((modelName as NSString).size(withAttributes: [.font: font]).width)
+        let reserved: CGFloat = 11 + 6 + 7 + 6
+        return textW > max(20, nameColumnWidth - reserved - 2)
+    }
+
+    private var hasHoveredSubTooltip: Bool {
+        guard let hovered = hoveredTooltipID else { return false }
+        return hovered.hasPrefix("sub:\(row.key)|")
     }
 
     var body: some View {
@@ -957,6 +1051,14 @@ private struct BreakdownRowCard: View {
                     parentRowContent(share: share)
                 }
             }
+            .overlay(alignment: .topLeading) {
+                if hoveredTooltipID == parentTooltipID && isParentNameTruncated {
+                    FullNameTooltipBubble(title: parentTooltipTitle, subtitle: parentTooltipSubtitle)
+                        .offset(x: isExpandable ? 24 : 18, y: parentTooltipSubtitle == nil ? -30 : -44)
+                        .allowsHitTesting(false)
+                }
+            }
+            .zIndex(hoveredTooltipID == parentTooltipID ? 40 : 0)
 
             if isExpanded && !models.isEmpty {
                 Divider()
@@ -969,7 +1071,17 @@ private struct BreakdownRowCard: View {
                     }
                 }
                 .padding(.vertical, 4)
-                .background(Color.black.opacity(0.16))
+                .background(
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: 0,
+                        bottomLeadingRadius: 10,
+                        bottomTrailingRadius: 10,
+                        topTrailingRadius: 0,
+                        style: .continuous
+                    )
+                    .fill(Color.black.opacity(0.16))
+                )
+                .zIndex(hasHoveredSubTooltip ? 50 : 0)
             }
         }
         .background(
@@ -984,37 +1096,40 @@ private struct BreakdownRowCard: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(isExpanded ? Color.white.opacity(0.08) : Color.clear, lineWidth: 1)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private func parentRowContent(share: Double) -> some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 8) {
+        HStack(spacing: 6) {
+            HStack(spacing: 6) {
                 if isExpandable {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(isExpanded || isHovered ? BentoTheme.textPrimary : BentoTheme.textTertiary)
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .frame(width: 12)
+                        .frame(width: 11)
                 }
                 if groupBy == .agent, let spec = agentSpec {
                     AgentBrandIconView(spec: spec, size: 20)
                 } else {
-                    Circle().fill(dotColor).frame(width: 8, height: 8)
+                    Circle().fill(dotColor).frame(width: 7.5, height: 7.5)
                 }
                 Text(displayName)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(BentoTheme.textPrimary)
                     .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(row.key)
+                    .truncationMode(.tail)
+                    .layoutPriority(1)
+                    .help(parentTooltipSubtitle.map { "\(parentTooltipTitle)\n\($0)" } ?? parentTooltipTitle)
+                    .onHover { hovering in
+                        onHoverTooltipChange(parentTooltipID, hovering)
+                    }
 
                 if isExpandable {
-                    Text(lang == .en ? "\(models.count) \(models.count == 1 ? "model" : "models")" : "\(models.count) 模型")
-                        .font(.system(size: 10, weight: .medium))
+                    Text(modelBadgeText)
+                        .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(isExpanded ? BentoTheme.accentBlue : BentoTheme.textTertiary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
                         .background(
                             Capsule().fill(isExpanded ? BentoTheme.accentBlue.opacity(0.14) : Color.white.opacity(0.055))
                         )
@@ -1024,34 +1139,46 @@ private struct BreakdownRowCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             Text(TokenFormat.compact(row.totals.input))
-                .font(.system(size: 12, design: .monospaced))
+                .font(.system(size: 11.5, design: .monospaced))
                 .foregroundStyle(BentoTheme.textSecondary)
-                .frame(width: 72, alignment: .trailing)
-
-            Text(TokenFormat.compact(row.totals.output))
-                .font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(BentoTheme.textSecondary)
-                .frame(width: 72, alignment: .trailing)
-
-            Text(TokenFormat.compact(row.totals.cacheRead))
-                .font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(BentoTheme.textSecondary)
-                .frame(width: 78, alignment: .trailing)
-
-            Text("\(row.totals.calls)")
-                .font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(BentoTheme.textTertiary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
                 .frame(width: 56, alignment: .trailing)
 
+            Text(TokenFormat.compact(row.totals.output))
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(BentoTheme.textSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .frame(width: 56, alignment: .trailing)
+
+            Text(TokenFormat.compact(row.totals.cacheRead))
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(BentoTheme.textSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .frame(width: 62, alignment: .trailing)
+
+            Text("\(row.totals.calls)")
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(BentoTheme.textTertiary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .frame(width: 42, alignment: .trailing)
+
             Text(TokenFormat.compact(row.totals.total))
-                .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                .font(.system(size: 12, weight: .semibold, design: .monospaced))
                 .foregroundStyle(BentoTheme.textPrimary)
-                .frame(width: 80, alignment: .trailing)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .frame(width: 64, alignment: .trailing)
 
             Text(Self.shareText(share))
-                .font(.system(size: 11.5, design: .monospaced))
+                .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(BentoTheme.accentBlue)
-                .frame(width: 52, alignment: .trailing)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .frame(width: 46, alignment: .trailing)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
@@ -1060,63 +1187,118 @@ private struct BreakdownRowCard: View {
 
     private func modelSubRow(_ modelRow: BreakdownRow) -> some View {
         let modelName = modelRow.key.isEmpty ? "unknown" : modelRow.key
+        let subTooltipID = "sub:\(row.key)|\(modelRow.key)"
         let modelShare = row.totals.total > 0
             ? Double(modelRow.totals.total) / Double(row.totals.total)
             : 0
-        return HStack(spacing: 10) {
-            HStack(spacing: 8) {
-                Color.clear.frame(width: 12)
+        return HStack(spacing: 6) {
+            HStack(spacing: 6) {
+                Color.clear.frame(width: 11)
                 RoundedRectangle(cornerRadius: 1)
                     .fill(dotColor.opacity(0.5))
                     .frame(width: 2, height: 14)
-                    .padding(.horizontal, 3)
+                    .padding(.horizontal, 2.5)
 
                 Text(modelName)
                     .font(.system(size: 12, weight: .regular, design: .monospaced))
-                    .foregroundStyle(BentoTheme.textPrimary.opacity(0.86))
+                    .foregroundStyle(BentoTheme.textPrimary.opacity(0.88))
                     .lineLimit(1)
-                    .truncationMode(.middle)
+                    .truncationMode(.tail)
                     .help(modelName)
+                    .onHover { hovering in
+                        onHoverTooltipChange(subTooltipID, hovering)
+                    }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
             Text(TokenFormat.compact(modelRow.totals.input))
-                .font(.system(size: 11.5, design: .monospaced))
+                .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(BentoTheme.textTertiary)
-                .frame(width: 72, alignment: .trailing)
-
-            Text(TokenFormat.compact(modelRow.totals.output))
-                .font(.system(size: 11.5, design: .monospaced))
-                .foregroundStyle(BentoTheme.textTertiary)
-                .frame(width: 72, alignment: .trailing)
-
-            Text(TokenFormat.compact(modelRow.totals.cacheRead))
-                .font(.system(size: 11.5, design: .monospaced))
-                .foregroundStyle(BentoTheme.textTertiary)
-                .frame(width: 78, alignment: .trailing)
-
-            Text("\(modelRow.totals.calls)")
-                .font(.system(size: 11.5, design: .monospaced))
-                .foregroundStyle(BentoTheme.textTertiary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
                 .frame(width: 56, alignment: .trailing)
 
+            Text(TokenFormat.compact(modelRow.totals.output))
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(BentoTheme.textTertiary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .frame(width: 56, alignment: .trailing)
+
+            Text(TokenFormat.compact(modelRow.totals.cacheRead))
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(BentoTheme.textTertiary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .frame(width: 62, alignment: .trailing)
+
+            Text("\(modelRow.totals.calls)")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(BentoTheme.textTertiary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .frame(width: 42, alignment: .trailing)
+
             Text(TokenFormat.compact(modelRow.totals.total))
-                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                 .foregroundStyle(BentoTheme.textPrimary.opacity(0.9))
-                .frame(width: 80, alignment: .trailing)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .frame(width: 64, alignment: .trailing)
 
             Text(Self.shareText(modelShare))
-                .font(.system(size: 11, design: .monospaced))
+                .font(.system(size: 10.5, design: .monospaced))
                 .foregroundStyle(BentoTheme.textSecondary)
-                .frame(width: 52, alignment: .trailing)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .frame(width: 46, alignment: .trailing)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5.5)
+        .overlay(alignment: .topLeading) {
+            if hoveredTooltipID == subTooltipID && isModelNameTruncated(modelName) {
+                FullNameTooltipBubble(title: modelName, subtitle: nil)
+                    .offset(x: 24, y: -30)
+                    .allowsHitTesting(false)
+            }
+        }
+        .zIndex(hoveredTooltipID == subTooltipID ? 50 : 0)
     }
 
     private static func shareText(_ share: Double) -> String {
         let pct = share * 100
         return pct < 0.1 && share > 0 ? "<0.1%" : String(format: "%.1f%%", pct)
+    }
+}
+
+private struct FullNameTooltipBubble: View {
+    let title: String
+    let subtitle: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white)
+                .fixedSize(horizontal: true, vertical: false)
+            if let subtitle, !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(BentoTheme.textSecondary)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color(hex: "#0F1116").opacity(0.97))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(Color.white.opacity(0.18), lineWidth: 1)
+                )
+                .shadow(color: .black.opacity(0.55), radius: 10, y: 4)
+        )
     }
 }
 
@@ -1650,18 +1832,23 @@ private struct ReportingSettingsPageView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(L("开机自启动", "Launch at Login", lang: lang))
                                     .font(.system(size: 13, weight: .medium))
-                                Text(L("登录 macOS 时自动在后台运行", "Start automatically when you log in", lang: lang))
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(BentoTheme.textTertiary)
+                                Text(
+                                    Paths.isDevMode
+                                        ? L("Dev 模式下禁用，避免影响线上版开机自启", "Disabled in Dev mode to avoid conflicting with production", lang: lang)
+                                        : L("登录 macOS 时自动在后台运行", "Start automatically when you log in", lang: lang)
+                                )
+                                .font(.system(size: 11))
+                                .foregroundStyle(BentoTheme.textTertiary)
                             }
                             Spacer()
                             Toggle("", isOn: Binding(
-                                get: { vm.launchAtLogin },
+                                get: { Paths.isDevMode ? false : vm.launchAtLogin },
                                 set: { vm.setLaunchAtLogin($0) }
                             ))
                             .labelsHidden()
                             .toggleStyle(.switch)
                             .tint(BentoTheme.accentBlue)
+                            .disabled(Paths.isDevMode)
                         }
                         .padding(12)
                         .background(RoundedRectangle(cornerRadius: 12).fill(BentoTheme.cardBgElevated))
