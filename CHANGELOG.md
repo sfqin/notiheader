@@ -2,6 +2,14 @@
 
 All notable changes to NotiHeader will be documented in this file.
 
+## v0.1.26 (build 40)
+
+### 中文说明
+- 修复 Codex 启动子智能体时重复显示「进行中」和再次提醒上一轮回复的问题。每个主会话只显示一条进度，完成时提醒一次。审批请求和错误仍会提示。
+
+### English
+- Fixed duplicate progress entries and repeated alerts for earlier replies when Codex starts subagents. Each main thread shows one progress entry and sends one completion alert. Approval requests and errors still appear.
+
 ## v0.1.25 (build 39)
 
 ### 中文说明

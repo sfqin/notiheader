@@ -54,7 +54,7 @@ https://github.com/user-attachments/assets/aec6db07-5125-4f5f-b722-56511ac5a197
 | AI Tool | Alerts | Local Token Tracking | Notes |
 | --- | :---: | :---: | --- |
 | **Antigravity** (Desktop / CLI / IDE / Orca) | Auto Hook ✅ | ✅ | Tracks `PreInvocation` / `Stop`, supports `~/.gemini/antigravity*` and Orca `agy-sessions` |
-| **Codex** (CLI / Desktop / Orca) | Auto Hook + Log Watch ✅ | ✅ | Tracks hooks & `rollout-*.jsonl`, incremental deltas, `.jsonl.zst` archives, filters Orca background prediction turns |
+| **Codex** (CLI / Desktop / Orca) | Auto Hook + Log Watch ✅ | ✅ | Tracks hooks, `rollout-*.jsonl` and incremental usage, supports `.jsonl.zst` archives, and filters Orca background predictions. When subagents run, only the main thread shows progress and completion alerts. Approval requests and errors still appear. |
 | **Claude Code** | Auto Hook ✅ | ✅ | Tracks `UserPromptSubmit` / `Stop` / `Notification`; attributes subagents to parent project directory |
 | **OpenCode** (CLI / Orca) | Auto Plugin ✅ | ✅ | Installs `~/.config/opencode/plugins/notiheader.js` (v1/v2 & Orca compatible); collects `~/.local/share/opencode/opencode.db` |
 | **WorkBuddy** (Desktop) | Auto Hook ✅ | ✅ | Integrates with `~/.workbuddy/settings.json`, supports `workbuddy://chat/{sessionId}` deep links |

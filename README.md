@@ -67,7 +67,7 @@ https://github.com/user-attachments/assets/aec6db07-5125-4f5f-b722-56511ac5a197
 | AI 工具 | 提醒接入方式 | 本地 Token 采集 | 说明 |
 | --- | :---: | :---: | --- |
 | **Antigravity**（桌面端 / CLI / IDE / Orca） | 自动 Hook ✅ | ✅ | 监听 `PreInvocation` / `Stop`（过滤子 Agent 与未空闲状态），支持 `~/.gemini/antigravity*` 与 Orca `agy-sessions` |
-| **Codex**（CLI / 桌面端 / Orca） | 自动 Hook + 日志监听 ✅ | ✅ | 监听 `UserPromptSubmit` / `Stop` / `PermissionRequest` 及 `rollout-*.jsonl`，支持 `.jsonl.zst` 归档，自动屏蔽 Orca 后台预测噪声 |
+| **Codex**（CLI / 桌面端 / Orca） | 自动 Hook + 日志监听 ✅ | ✅ | 监听 `UserPromptSubmit` / `Stop` / `PermissionRequest` 及 `rollout-*.jsonl`，支持 `.jsonl.zst` 归档，过滤 Orca 后台预测。使用子智能体时只显示主会话进度和完成提醒，保留审批和错误提示 |
 | **Claude Code** | 自动 Hook ✅ | ✅ | 监听 `UserPromptSubmit` / `Stop` / `Notification`，子 Agent 自动归属父会话项目目录 |
 | **OpenCode**（CLI / Orca） | 自动插件 ✅ | ✅ | 自动安装 `~/.config/opencode/plugins/notiheader.js`（兼容 v1/v2 与 Orca），增量采集 `~/.local/share/opencode/opencode.db` |
 | **WorkBuddy**（桌面端） | 自动 Hook ✅ | ✅ | 监听 `~/.workbuddy/settings.json`，支持 `workbuddy://chat/{sessionId}` 直达会话 |
