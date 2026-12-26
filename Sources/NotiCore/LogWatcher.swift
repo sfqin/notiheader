@@ -81,10 +81,8 @@ public final class LogWatcher: @unchecked Sendable {
                         prev = 0
                     }
                     if sz == prev { continue }
-                    // The watcher services completion/start/cancellation only. A
-                    // Guardian rollout is not a user session; leave its records
-                    // alone and let the real PermissionRequest hook reach the UI.
-                    if spec.id == "codex", EventProcessor.isCodexGuardianTranscript(file) {
+                    // Skip the whole helper rollout, including any copied parent history.
+                    if spec.id == "codex", EventProcessor.isCodexHelperTranscript(file) {
                         offsets[file] = sz
                         continue
                     }

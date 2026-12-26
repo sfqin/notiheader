@@ -84,13 +84,12 @@ public enum EventProcessor {
         }
         if kind == .ignore { return nil }
 
-        // Guardian runs belong to Codex's approval evaluator, not the user's turn.
-        // Keep real approvals/errors, and do not use the evaluator transcript as
-        // a fallback message for those events.
-        let guardian = spec.id == "codex"
+        // Only the user's thread reports progress. Keep approvals and errors
+        // without falling back to a helper's internal or inherited messages.
+        let codexHelper = spec.id == "codex"
             && hook?.transcript.flatMap { payload?.string(at: $0.pathField) }
-                .map { isCodexGuardianTranscript(Paths.expand($0)) } == true
-        if guardian && (kind == .working || kind == .completed || kind == .cancelled) {
+                .map { isCodexHelperTranscript(Paths.expand($0)) } == true
+        if codexHelper && (kind == .working || kind == .completed || kind == .cancelled) {
             return nil
         }
 
@@ -112,7 +111,7 @@ public enum EventProcessor {
 
         // 5. Resolve one-line summary & optional model name (for host-app provider badge).
         let (rawSummary, transcriptModel) = resolveSummaryAndModel(
-            envelope: envelope, hook: guardian ? nil : hook, kind: kind
+            envelope: envelope, hook: codexHelper ? nil : hook, kind: kind
         )
         let resolvedModel = resolveModel(envelope: envelope, transcriptModel: transcriptModel)
         // Suppress internal host-app background helper turns (e.g. Orca composer next-message prediction).
@@ -173,10 +172,9 @@ public enum EventProcessor {
 
     // MARK: - Filters
 
-    /// Codex stores its approval evaluator in a separate rollout whose first
-    /// session_meta record marks the exact source. Never classify by reply text:
-    /// an ordinary Codex session can legitimately return the same JSON.
-    static func isCodexGuardianTranscript(_ path: String) -> Bool {
+    /// A spawned thread can inherit the parent's session_meta and completed turns.
+    /// Only the first record identifies the owner of this rollout.
+    static func isCodexHelperTranscript(_ path: String) -> Bool {
         guard isAllowedTranscriptPath(path) else { return false }
         let fd = open(path, O_RDONLY | O_NOFOLLOW)
         guard fd >= 0 else { return false }
@@ -187,7 +185,9 @@ public enum EventProcessor {
               let newline = bytes.firstIndex(of: 0x0A),
               let metadata = JSONValue.parse(Data(bytes[..<newline])),
               metadata["type"] == .string("session_meta") else { return false }
-        return metadata.value(at: "payload.source.subagent.other") == .string("guardian")
+        let subagent = metadata.value(at: "payload.source.subagent")
+        if case .object = subagent?["thread_spawn"] { return true }
+        return subagent?["other"] == .string("guardian")
     }
 
     /// Detects internal host-app background helper prompts (e.g. Orca's `composer_predictions`

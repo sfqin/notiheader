@@ -5,6 +5,7 @@ import Testing
 struct CodexGuardianNotificationTests {
     private let assessment = #"{"risk_level":"low","user_authorization":"high","outcome":"allow","rationale":"synthetic"}"#
     private let guardian = #"{"type":"session_meta","payload":{"source":{"subagent":{"other":"guardian"}}}}"#
+    private let spawned = #"{"type":"session_meta","payload":{"source":{"subagent":{"thread_spawn":{"parent_thread_id":"a0","depth":1}}}}}"#
     private let ordinary = #"{"type":"session_meta","payload":{"source":{"subagent":{"other":"ordinary"}}}}"#
     private let start = #"{"type":"event_msg","payload":{"type":"task_started"}}"#
 
@@ -58,6 +59,64 @@ struct CodexGuardianNotificationTests {
         try append([start,done], to: internalLog)
         try append([try event("task_complete", "已完成用户任务。")], to: userLog)
         #expect(restarted.poll(registry: registry).map(\.message) == ["已完成用户任务。"])
+    }
+
+    @Test("Codex reports only the parent when three spawned threads inherit its earlier completion")
+    func watcherSkipsSpawnedThreadsAndInheritedHistory() throws {
+        let dir = try folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let parent = dir.appendingPathComponent("rollout-2026-12-25T19-05-54-a0.jsonl")
+        let children = (1...3).map { dir.appendingPathComponent("rollout-2026-12-25T19-10-33-b\($0).jsonl") }
+        let header = #"{"type":"session_meta","payload":{"source":"vscode","id":"a0"}}"#
+        let previous = try event("task_complete", "上一轮回复")
+        try Data("\(header)\n\(previous)\n".utf8).write(to: parent)
+        var spec = try #require(AgentRegistry.shared.spec("codex"))
+        spec.watch?.glob = [dir.appendingPathComponent("rollout-*.jsonl").path]
+        try JSONEncoder().encode(spec).write(to: dir.appendingPathComponent("codex.json"))
+        let registry = AgentRegistry(userDir: dir)
+        let watcher = LogWatcher(excludingAgentIDs: Set(registry.all.map(\.id)).subtracting(["codex"]))
+        watcher.seed(registry: registry)
+
+        try append([start], to: parent)
+        let abort = #"{"type":"event_msg","payload":{"type":"turn_aborted"}}"#
+        for child in children {
+            try Data("\(spawned)\n\(header)\n\(previous)\n\(start)\n\(abort)\n\(start)\n".utf8).write(to: child)
+        }
+        let starts = watcher.poll(registry: registry)
+        #expect(starts.map(\.sessionID) == ["a0"])
+        #expect(starts.map(\.kind) == [.working])
+
+        for child in children {
+            try append([try event("task_complete", "子任务完成")], to: child)
+        }
+        #expect(watcher.poll(registry: registry).isEmpty)
+        try append([try event("task_complete", "主任务完成")], to: parent)
+        let finishes = watcher.poll(registry: registry)
+        #expect(finishes.map(\.sessionID) == ["a0"])
+        #expect(finishes.map(\.message) == ["主任务完成"])
+    }
+
+    @Test("Codex hooks silence spawned threads but retain approvals, errors and user-created forks")
+    func hookSkipsSpawnedThreadLifecycle() throws {
+        let dir = try folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let log = dir.appendingPathComponent("rollout-2026-12-25T19-10-33-b1.jsonl")
+        try Data((spawned + "\n").utf8).write(to: log)
+        let payload = JSONValue.object(["transcript_path": .string(log.path)])
+        func note(_ event: String, kind: EventKind? = nil) -> NotchNotification? {
+            EventProcessor.process(HookEnvelope(agent: "codex", event: event, kind: kind,
+                                               payload: payload, context: LaunchContext()))
+        }
+        #expect(note("UserPromptSubmit") == nil)
+        #expect(note("Stop") == nil)
+        #expect(note("Interrupt") == nil)
+        #expect(note("PermissionRequest")?.kind == .attention)
+        #expect(note("error", kind: .error)?.kind == .error)
+
+        let fork = #"{"type":"session_meta","payload":{"source":"vscode","forked_from_id":"a0"}}"#
+        try Data((fork + "\n").utf8).write(to: log)
+        #expect(note("UserPromptSubmit")?.kind == .working)
+        #expect(note("Stop")?.kind == .completed)
     }
 
     @Test("Codex hook checks exact guardian provenance, retaining approvals, errors, JSON and other agents")
