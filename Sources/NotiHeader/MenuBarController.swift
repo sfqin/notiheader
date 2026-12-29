@@ -183,15 +183,10 @@ final class MenuBarController: NSObject, NSWindowDelegate {
 
     func openMainWindow(tab: MainNavTab) {
         mainNav.selectedTab = tab
-        // Show Dock icon while the main window is open.
-        if NSApp.activationPolicy() != .regular {
-            NSApp.setActivationPolicy(.regular)
-        }
         if let w = mainWindow {
             settingsVM?.refreshLaunchAtLoginStatus()
             statsVM?.reload()
-            w.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+            showMainWindow(w)
             return
         }
         let w = NSWindow(
@@ -220,9 +215,29 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         )
         hosting.sizingOptions = []
         w.contentViewController = hosting
-        w.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
         mainWindow = w
+        showMainWindow(w)
+    }
+
+    private func showMainWindow(_ window: NSWindow) {
+        // Join another app's full-screen Space as an accessory before showing the Dock icon.
+        if !window.occlusionState.contains(.visible) && !window.styleMask.contains(.fullScreen) {
+            if !window.isOnActiveSpace {
+                NSApp.setActivationPolicy(.accessory)
+            }
+            window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        }
+        window.makeKeyAndOrderFront(nil)
+        if NSApp.activationPolicy() != .regular {
+            NSApp.setActivationPolicy(.regular)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        // Once presented, allow the dashboard's own green button to enter full screen.
+        guard let window = mainWindow, window.occlusionState.contains(.visible) else { return }
+        window.collectionBehavior.remove(.fullScreenAuxiliary)
     }
 
     func windowWillClose(_ notification: Notification) {
