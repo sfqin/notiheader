@@ -2,6 +2,14 @@
 
 All notable changes to NotiHeader will be documented in this file.
 
+## v0.1.27 (build 41)
+
+### 中文说明
+- 修复其他应用处于 macOS 原生全屏时，从顶部菜单栏打开 Token 统计面板无法显示的问题。现在面板会直接显示在当前全屏应用上方，无需切回普通桌面；召回已有或最小化面板同样生效，同时保留面板自身的全屏按钮功能。
+
+### English
+- Fixed the Token statistics dashboard failing to appear when opened from the menu bar while another app is in macOS native full screen. The dashboard now presents directly above the active full-screen Space without switching back to the desktop, including when restoring an existing or minimized window, while keeping its own full-screen button working.
+
 ## v0.1.26 (build 40)
 
 ### 中文说明
