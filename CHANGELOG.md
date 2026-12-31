@@ -2,6 +2,14 @@
 
 All notable changes to NotiHeader will be documented in this file.
 
+## v0.1.28 (build 44)
+
+### 中文说明
+- 在「按工具明细」中点击工具行，即可展开当前时间范围内各模型的 Token 用量。模型按总量从高到低排列，显示输入、输出、缓存读取、调用次数以及工具内占比。再次点击可收起明细。
+
+### English
+- Click a row in the Agent breakdown to see per-model Token usage for the selected time range. Models are sorted by total usage and show input, output, cache reads, call counts, and their share of the agent's total. Click the row again to collapse the details.
+
 ## v0.1.27 (build 41)
 
 ### 中文说明
