@@ -605,8 +605,8 @@ private struct DashboardPageView: View {
                             .padding(.vertical, 2)
                             .background(Capsule().fill(BentoTheme.accentBlue.opacity(0.16)))
                         Spacer()
-                        if vm.groupBy == .project && !vm.breakdown.isEmpty {
-                            Text(L("点击项目展开模型消耗明细", "Click a project to view model breakdown", lang: lang))
+                        if !vm.modelBreakdown.isEmpty {
+                            Text(L("点击行展开模型消耗明细", "Click a row to view model breakdown", lang: lang))
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(BentoTheme.textTertiary)
                         }
@@ -665,9 +665,9 @@ private struct DashboardPageView: View {
                                     dotColor: paletteColor(for: row.key, breakdownIndex: idx),
                                     agentSpec: vm.groupBy == .agent ? appState.registry.display(row.key) : nil,
                                     lang: lang,
-                                    models: vm.groupBy == .project ? vm.models(forProject: row.key) : [],
-                                    isExpanded: vm.groupBy == .project && vm.expandedProjects.contains(row.key),
-                                    isHovered: vm.groupBy == .project && vm.hoveredProjectKey == row.key,
+                                    models: vm.modelBreakdown[row.key] ?? [],
+                                    isExpanded: vm.expandedRows.contains(row.key),
+                                    isHovered: vm.hoveredRowKey == row.key,
                                     nameColumnWidth: vm.breakdownNameColumnWidth,
                                     hoveredTooltipID: vm.hoveredNameTooltipID,
                                     onHoverTooltipChange: { tooltipID, hovering in
@@ -677,14 +677,14 @@ private struct DashboardPageView: View {
                                             vm.hoveredNameTooltipID = nil
                                         }
                                     },
-                                    onHoverChange: vm.groupBy == .project ? { hovering in
+                                    onHoverChange: { hovering in
                                         if hovering {
-                                            vm.hoveredProjectKey = row.key
-                                        } else if vm.hoveredProjectKey == row.key {
-                                            vm.hoveredProjectKey = nil
+                                            vm.hoveredRowKey = row.key
+                                        } else if vm.hoveredRowKey == row.key {
+                                            vm.hoveredRowKey = nil
                                         }
-                                    } : nil,
-                                    onToggleExpand: vm.groupBy == .project ? { vm.toggleProjectExpanded(row.key) } : nil
+                                    },
+                                    onToggleExpand: { vm.toggleRowExpanded(row.key) }
                                 )
                                 .zIndex(rowHasTooltip ? 50 : 0)
                             }
@@ -983,11 +983,11 @@ private struct BreakdownRowCard: View {
     let nameColumnWidth: CGFloat
     let hoveredTooltipID: String?
     let onHoverTooltipChange: (String, Bool) -> Void
-    let onHoverChange: ((Bool) -> Void)?
-    let onToggleExpand: (() -> Void)?
+    let onHoverChange: (Bool) -> Void
+    let onToggleExpand: () -> Void
 
     private var isExpandable: Bool {
-        groupBy == .project && !models.isEmpty && onToggleExpand != nil
+        !models.isEmpty
     }
 
     private var parentTooltipID: String { "row:\(row.key)" }
@@ -1021,15 +1021,11 @@ private struct BreakdownRowCard: View {
     private var isParentNameTruncated: Bool {
         let font = NSFont.systemFont(ofSize: 13, weight: .medium)
         let textW = ceil((displayName as NSString).size(withAttributes: [.font: font]).width)
-        var reserved: CGFloat = 0
+        var reserved: CGFloat = (agentSpec == nil ? 7.5 : 20) + 6
         if isExpandable {
             let badgeFont = NSFont.systemFont(ofSize: 9.5, weight: .medium)
             let badgeW = ceil((modelBadgeText as NSString).size(withAttributes: [.font: badgeFont]).width) + 10
-            reserved = 11 + 6 + 7.5 + 6 + 6 + badgeW
-        } else if groupBy == .agent {
-            reserved = 20 + 6
-        } else {
-            reserved = 7.5 + 6
+            reserved += 11 + 6 + badgeW + 6
         }
         return textW > max(20, nameColumnWidth - reserved - 2)
     }
@@ -1053,15 +1049,13 @@ private struct BreakdownRowCard: View {
                 if isExpandable {
                     Button {
                         withAnimation(.easeInOut(duration: 0.18)) {
-                            onToggleExpand?()
+                            onToggleExpand()
                         }
                     } label: {
                         parentRowContent(share: share)
                     }
                     .buttonStyle(.plain)
-                    .onHover { hovering in
-                        onHoverChange?(hovering)
-                    }
+                    .onHover(perform: onHoverChange)
                 } else {
                     parentRowContent(share: share)
                 }
@@ -1125,7 +1119,7 @@ private struct BreakdownRowCard: View {
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
                         .frame(width: 11)
                 }
-                if groupBy == .agent, let spec = agentSpec {
+                if let spec = agentSpec {
                     AgentBrandIconView(spec: spec, size: 20)
                 } else {
                     Circle().fill(dotColor).frame(width: 7.5, height: 7.5)

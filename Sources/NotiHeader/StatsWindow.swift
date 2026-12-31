@@ -12,15 +12,20 @@ final class StatsViewModel: ObservableObject {
         didSet { if offset != oldValue { reload() } }
     }
     @Published var groupBy: GroupBy = .agent {
-        didSet { if groupBy != oldValue { reload() } }
+        didSet {
+            guard groupBy != oldValue else { return }
+            expandedRows.removeAll()
+            hoveredRowKey = nil
+            reload()
+        }
     }
     @Published var totals: TokenTotals = TokenTotals()
     @Published var breakdown: [BreakdownRow] = []
     @Published var chartSeries: [ChartSeriesDescriptor] = []
     @Published var chartPoints: [ChartItem] = []
-    @Published var projectModels: [String: [BreakdownRow]] = [:]
-    @Published var expandedProjects: Set<String> = []
-    @Published var hoveredProjectKey: String?
+    @Published private(set) var modelBreakdown: [String: [BreakdownRow]] = [:]
+    @Published private(set) var expandedRows: Set<String> = []
+    @Published var hoveredRowKey: String?
     @Published var hoveredNameTooltipID: String?
     @Published var breakdownNameColumnWidth: CGFloat = 220
     @Published var rangeStart: Date = Date()
@@ -72,16 +77,12 @@ final class StatsViewModel: ObservableObject {
         return displayName(for: key)
     }
 
-    func toggleProjectExpanded(_ projectKey: String) {
-        if expandedProjects.contains(projectKey) {
-            expandedProjects.remove(projectKey)
+    func toggleRowExpanded(_ key: String) {
+        if expandedRows.contains(key) {
+            expandedRows.remove(key)
         } else {
-            expandedProjects.insert(projectKey)
+            expandedRows.insert(key)
         }
-    }
-
-    func models(forProject key: String) -> [BreakdownRow] {
-        projectModels[key] ?? []
     }
 
     static func localizedAgentName(_ spec: AgentSpec, lang: AppLanguage) -> String {
@@ -99,17 +100,12 @@ final class StatsViewModel: ObservableObject {
         let rows = appState.store.breakdown(from: start, to: end, by: groupBy)
         breakdown = rows
 
-        if groupBy == .project {
-            projectModels = appState.store.nestedBreakdown(from: start, to: end, by: .project, then: .model)
-            let validKeys = Set(rows.map(\.key))
-            expandedProjects.formIntersection(validKeys)
-            if let hovered = hoveredProjectKey, !validKeys.contains(hovered) {
-                hoveredProjectKey = nil
-            }
-        } else {
-            projectModels = [:]
-            expandedProjects.removeAll()
-            hoveredProjectKey = nil
+        modelBreakdown = groupBy == .model
+            ? [:]
+            : appState.store.nestedBreakdown(from: start, to: end, by: groupBy, then: .model)
+        expandedRows.formIntersection(modelBreakdown.keys)
+        if let hovered = hoveredRowKey, modelBreakdown[hovered] == nil {
+            hoveredRowKey = nil
         }
         hoveredNameTooltipID = nil
 
